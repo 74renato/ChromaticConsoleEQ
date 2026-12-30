@@ -81,7 +81,7 @@ jobs:
 
       - name: Pluginval
         run: |
-          curl -LO "https://github.com"
+          curl -L -o pluginval_Windows.zip "https://github.com"
           7z x pluginval_Windows.zip
           ${{ matrix.pluginval-binary }} --strictness-level 10 --verbose --validate "${{ env.VST3_PATH }}"
 
