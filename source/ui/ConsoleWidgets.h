@@ -4,20 +4,23 @@
 
 namespace ui
 {
-// Meter LED stereo d'uscita (picco, da -36 a 0 dBFS)
+// Meter LED stereo (picco, da -36 a 0 dBFS)
 class LedMeter : public juce::Component, private juce::Timer
 {
 public:
-    LedMeter (std::atomic<float>& l, std::atomic<float>& r) : peakL (l), peakR (r) { startTimerHz (30); }
+    LedMeter (const juce::String& name, std::atomic<float>& l, std::atomic<float>& r) : title (name), peakL (l), peakR (r) { startTimerHz (30); }
 
     void paint (juce::Graphics& g) override
     {
         auto area = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (Palette::inkBlack);
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+        g.drawText (title, area.removeFromTop (15.0f), juce::Justification::centred);
         drawRecess (g, area, 4.0f, juce::Colour (0xff1b1d1a));
-        area.reduce (7.0f, 7.0f);
+        area.reduce (6.0f, 7.0f);
 
         auto labels = area.removeFromBottom (13.0f);
-        const float colW = area.getWidth() / 3.0f;
+        const float colW = area.getWidth() / 2.5f;
         g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
 
         const float levels[] = { levelL, levelR };
@@ -60,6 +63,7 @@ private:
         }
     }
 
+    const juce::String title;
     std::atomic<float>& peakL;
     std::atomic<float>& peakR;
     float levelL = -60.0f, levelR = -60.0f;
@@ -69,7 +73,7 @@ private:
 class SetupOverlay : public juce::Component
 {
 public:
-    static juce::Rectangle<int> modalFor (juce::Rectangle<int> full) { return full.withSizeKeepingCentre (420, 230); }
+    static juce::Rectangle<int> modalFor (juce::Rectangle<int> full) { return full.withSizeKeepingCentre (420, 310); }
 
     void paint (juce::Graphics& g) override
     {

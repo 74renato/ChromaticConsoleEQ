@@ -6,12 +6,18 @@ PluginProcessor::PluginProcessor()
     : AudioProcessor (BusesProperties()
                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
+      apvts (*this, nullptr, "PARAMETERS", createParameterLayout (tuningRaw))
 {
+    tuningRaw = apvts.getRawParameterValue ("tuning_432");
+    apvts.addParameterListener ("tuning_432", this);
     stageA1.setVoiceIndex (0);
 }
 
-PluginProcessor::~PluginProcessor() = default;
+PluginProcessor::~PluginProcessor()
+{
+    apvts.removeParameterListener ("tuning_432", this);
+    cancelPendingUpdate();
+}
 
 //==============================================================================
 juce::String PluginProcessor::getMidiNoteName (int midiNote)
@@ -22,7 +28,34 @@ juce::String PluginProcessor::getMidiNoteName (int midiNote)
     return juce::String (noteNames[note]) + juce::String (octave);
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParameterLayout()
+// Testo dei parametri a step, es. "C#4 (277.2 Hz)" (automazione DAW e controller)
+static juce::AudioParameterChoiceAttributes noteText (const std::atomic<float>* const& tuning, int minMidi, bool hasOff)
+{
+    auto text = [&tuning, minMidi, hasOff] (int index) -> juce::String
+    {
+        if (hasOff && index <= 0)
+            return "Off";
+        const int midi = minMidi + index - (hasOff ? 1 : 0);
+        const bool is432 = tuning != nullptr && tuning->load() > 0.5f;
+        return PluginProcessor::getMidiNoteName (midi) + " ("
+             + juce::String (dsp::ChromaticSSLEQ::midiToFreq (midi, is432), 1) + " Hz)";
+    };
+
+    return juce::AudioParameterChoiceAttributes()
+        .withStringFromValueFunction ([text] (int index, int) { return text (index); })
+        .withValueFromStringFunction ([minMidi, hasOff] (const juce::String& s)
+        {
+            const auto name = s.upToFirstOccurrenceOf ("(", false, false).trim();
+            if (hasOff && name.equalsIgnoreCase ("Off"))
+                return 0;
+            for (int m = minMidi; m < 128; ++m)
+                if (PluginProcessor::getMidiNoteName (m).equalsIgnoreCase (name))
+                    return m - minMidi + (hasOff ? 1 : 0);
+            return 0;
+        });
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParameterLayout (const std::atomic<float>* const& tuning)
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> params;
 
@@ -32,6 +65,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "out_gain", 1 }, "Output Volume",
         juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f));
+
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "global_bypass", 1 }, "Bypass", false));
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "auto_trim", 1 }, "Auto Trim", false));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "os_realtime", 1 }, "Oversampling Realtime", juce::StringArray { "2x", "4x" }, 0,
+        juce::AudioParameterChoiceAttributes().withAutomatable (false)));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "os_render", 1 }, "Oversampling Render", juce::StringArray { "2x", "4x", "8x" }, 1,
+        juce::AudioParameterChoiceAttributes().withAutomatable (false)));
 
     // --- EQ STILE SSL (CROMATICO C1..C8) ---
     params.push_back (std::make_unique<juce::AudioParameterBool> (
@@ -44,7 +88,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kHpfMin; m <= dsp::ChromaticSSLEQ::kHpfMax; ++m)
             hpfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "hpf_step", 1 }, "HPF", hpfChoices, 0));
+            juce::ParameterID { "hpf_step", 1 }, "HPF", hpfChoices, 0, noteText (tuning, dsp::ChromaticSSLEQ::kHpfMin, true)));
     }
 
     // LPF (0 = Off, 1..37 = C5..C8)
@@ -54,7 +98,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kLpfMin; m <= dsp::ChromaticSSLEQ::kLpfMax; ++m)
             lpfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "lpf_step", 1 }, "LPF", lpfChoices, 0));
+            juce::ParameterID { "lpf_step", 1 }, "LPF", lpfChoices, 0, noteText (tuning, dsp::ChromaticSSLEQ::kLpfMin, true)));
     }
 
     // LF (C1..G3)
@@ -63,7 +107,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kLfMin; m <= dsp::ChromaticSSLEQ::kLfMax; ++m)
             lfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "lf_note", 1 }, "LF Freq", lfChoices, 12)); // C2
+            juce::ParameterID { "lf_note", 1 }, "LF Freq", lfChoices, 12, noteText (tuning, dsp::ChromaticSSLEQ::kLfMin, false))); // C2
     }
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "lf_gain", 1 }, "LF Gain",
@@ -77,7 +121,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kLmfMin; m <= dsp::ChromaticSSLEQ::kLmfMax; ++m)
             lmfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "lmf_note", 1 }, "LMF Freq", lmfChoices, 17)); // C4
+            juce::ParameterID { "lmf_note", 1 }, "LMF Freq", lmfChoices, 17, noteText (tuning, dsp::ChromaticSSLEQ::kLmfMin, false))); // C4
     }
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "lmf_gain", 1 }, "LMF Gain",
@@ -91,7 +135,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kHmfMin; m <= dsp::ChromaticSSLEQ::kHmfMax; ++m)
             hmfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "hmf_note", 1 }, "HMF Freq", hmfChoices, 17)); // C6
+            juce::ParameterID { "hmf_note", 1 }, "HMF Freq", hmfChoices, 17, noteText (tuning, dsp::ChromaticSSLEQ::kHmfMin, false))); // C6
     }
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "hmf_gain", 1 }, "HMF Gain",
@@ -106,7 +150,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         for (int m = dsp::ChromaticSSLEQ::kHfMin; m <= dsp::ChromaticSSLEQ::kHfMax; ++m)
             hfChoices.add (getMidiNoteName (m));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "hf_note", 1 }, "HF Freq", hfChoices, 24)); // C7
+            juce::ParameterID { "hf_note", 1 }, "HF Freq", hfChoices, 24, noteText (tuning, dsp::ChromaticSSLEQ::kHfMin, false))); // C7
     }
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID { "hf_gain", 1 }, "HF Gain",
@@ -191,26 +235,86 @@ void PluginProcessor::changeProgramName (int, const juce::String&) {}
 //==============================================================================
 void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    oversamplingA1.initProcessing (static_cast<size_t> (samplesPerBlock));
-    oversamplingA1.reset();
+    hostRate = sampleRate;
+    maxBlock = juce::jmax (64, samplesPerBlock);
 
-    stageA1.prepare (sampleRate * 2.0, samplesPerBlock * 2);
-    stageEQ.prepare (sampleRate);
-    stageA2.prepare (sampleRate, samplesPerBlock);
-    stageV76.prepare (sampleRate);
+    // Tutti gli oversampler allocati qui: il cambio di fattore non alloca nel thread audio
+    for (size_t i = 0; i < oversamplers.size(); ++i)
+    {
+        oversamplers[i] = std::make_unique<juce::dsp::Oversampling<float>> (
+            2, i + 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+        oversamplers[i]->initProcessing (static_cast<size_t> (maxBlock));
+    }
+
+    dryDelay.prepare ({ sampleRate, (juce::uint32) maxBlock, 2 });
+    a2Comp.prepare ({ sampleRate * 8.0, (juce::uint32) maxBlock * 8, 2 });
+    dryBuffer.setSize (2, maxBlock);
+    compBuffer.setSize (2, maxBlock * 8);
 
     smOutputGain.reset (sampleRate, 0.015);
     smOutputGain.setCurrentAndTargetValue (1.0f);
+    smTrim.reset (sampleRate, 0.05);
+    smTrim.setCurrentAndTargetValue (1.0f);
+    smBypass.reset (sampleRate, 0.02);
+    smBypass.setCurrentAndTargetValue (apvts.getRawParameterValue ("global_bypass")->load() > 0.5f ? 1.0f : 0.0f);
+    inPower = outPower = 0.0;
 
-    const int osA1Latency = static_cast<int> (std::lround (oversamplingA1.getLatencyInSamples()));
-    const int osA2Latency = static_cast<int> (std::lround (stageA2.getOversamplingLatency()));
-    const int a2WowLatency = stageA2.getLatencySamplesScaled();
-    setLatencySamples (osA1Latency + osA2Latency + a2WowLatency);
+    factor = 0;
+    syncParameters();
+    configureEngine (wantedFactor());
+    setLatencySamples (pendingLatency.load());
+}
+
+int PluginProcessor::wantedFactor() const
+{
+    const char* id = isNonRealtime() ? "os_render" : "os_realtime";
+    return 2 << static_cast<int> (apvts.getRawParameterValue (id)->load());
+}
+
+void PluginProcessor::configureEngine (int newFactor)
+{
+    factor = newFactor;
+    const double rate = hostRate * factor;
+    auto& os = *oversamplers[factor == 8 ? 2u : (factor == 4 ? 1u : 0u)];
+    os.reset();
+
+    stageA1.setRateScale (factor);
+    syncParameters();                       // aggiorna lo slew di A1 per il nuovo rate
+    stageA1.prepare (rate, maxBlock * factor);
+    stageEQ.prepare (rate);
+    stageA2.setRateScale (factor);          // A2 non sovracampiona una seconda volta
+    stageA2.prepare (hostRate * factor, maxBlock * 8);
+    stageV76.prepare (rate);
+
+    a2Comp.reset();
+    a2Comp.setDelay (static_cast<float> (stageA2.getLatencySamplesScaled()));
+
+    const int latency = static_cast<int> (std::lround (os.getLatencyInSamples())) + AnalogStageA2::getLatencySamples();
+    dryDelay.reset();
+    dryDelay.setDelay (static_cast<float> (latency));
+    pendingLatency = latency;
+}
+
+void PluginProcessor::parameterChanged (const juce::String&, float)
+{
+    tuningChanged = true;
+    triggerAsyncUpdate();
+}
+
+void PluginProcessor::handleAsyncUpdate()
+{
+    setLatencySamples (pendingLatency.load());
+    if (tuningChanged.exchange (false))
+        updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
 }
 
 void PluginProcessor::releaseResources()
 {
-    oversamplingA1.reset();
+    for (auto& os : oversamplers)
+        if (os != nullptr)
+            os->reset();
+    dryDelay.reset();
+    a2Comp.reset();
     stageA1.reset();
     stageEQ.reset();
     stageA2.reset();
@@ -257,6 +361,8 @@ void PluginProcessor::syncParameters()
     a1P.tolerance   = apvts.getRawParameterValue ("a1_tol")->load();
     a1P.timing      = apvts.getRawParameterValue ("a1_timing")->load();
     a1P.driveTrimDb = apvts.getRawParameterValue ("a1_trim")->load();
+    // Lo slew e' definito per campione a 2x: riscalato per suonare uguale a ogni fattore
+    a1P.slewBase    = 0.25f * 2.0f / static_cast<float> (juce::jmax (2, factor));
     stageA1.setParams (a1P);
 
     // 3. Stadio A2
@@ -297,42 +403,107 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     juce::ignoreUnused (midiMessages);
     juce::ScopedNoDenormals noDenormals;
 
-    const int numSamples = buffer.getNumSamples();
-    if (numSamples <= 0 || buffer.getNumChannels() < 2)
+    const int total = buffer.getNumSamples();
+    if (total <= 0 || buffer.getNumChannels() < 2 || factor == 0)
         return;
+
+    // Passaggio realtime/render o cambio nel SETUP, anche se l'host non richiama prepareToPlay
+    if (const int wanted = wantedFactor(); wanted != factor)
+    {
+        configureEngine (wanted);
+        if (isNonRealtime())
+            setLatencySamples (pendingLatency.load());
+        else
+            triggerAsyncUpdate();
+    }
 
     syncParameters();
 
-    // --- 1. STADIO A1 (con Oversampling 2x) ---
-    juce::dsp::AudioBlock<float> block (buffer);
-    auto osBlock = oversamplingA1.processSamplesUp (block);
-    stageA1.process (osBlock.getChannelPointer (0),
-                     osBlock.getChannelPointer (1),
-                     static_cast<int> (osBlock.getNumSamples()));
-    oversamplingA1.processSamplesDown (block);
+    for (int start = 0; start < total; start += maxBlock)
+    {
+        juce::AudioBuffer<float> chunk (buffer.getArrayOfWritePointers(), 2, start,
+                                        juce::jmin (maxBlock, total - start));
+        processChunk (chunk);
+    }
+}
 
+void PluginProcessor::processChunk (juce::AudioBuffer<float>& buffer)
+{
+    const int numSamples = buffer.getNumSamples();
     float* left  = buffer.getWritePointer (0);
     float* right = buffer.getWritePointer (1);
 
-    // --- 2. EQ CROMATICO STILE SSL ---
-    stageEQ.process (left, right, numSamples);
+    auto meter = [numSamples, &buffer] (std::atomic<float>& l, std::atomic<float>& r)
+    {
+        l.store (juce::jmax (l.load(), buffer.getMagnitude (0, 0, numSamples)));
+        r.store (juce::jmax (r.load(), buffer.getMagnitude (1, 0, numSamples)));
+    };
+    meter (inputPeakL, inputPeakR);
 
-    // --- 3. STADIO A2 ---
-    stageA2.process (left, right, numSamples);
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < numSamples; ++i)
+        {
+            dryDelay.pushSample (c, buffer.getSample (c, i));
+            dryBuffer.setSample (c, i, dryDelay.popSample (c));
+        }
 
-    // --- 4. STADIO VALVOLARE V76 ---
-    stageV76.process (left, right, numSamples);
+    // --- CATENA SOVRACAMPIONATA ---
+    auto& os = *oversamplers[factor == 8 ? 2u : (factor == 4 ? 1u : 0u)];
+    juce::dsp::AudioBlock<float> block (buffer);
+    auto up = os.processSamplesUp (block);
+    float* l = up.getChannelPointer (0);
+    float* r = up.getChannelPointer (1);
+    const int n = static_cast<int> (up.getNumSamples());
 
-    // --- 5. VOLUME FINALE ---
+    stageA1.process (l, r, n);
+    stageEQ.process (l, r, n);
+
+    float* chans[] = { l, r };
+    for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < n; ++i)
+        {
+            a2Comp.pushSample (c, chans[c][i]);
+            compBuffer.setSample (c, i, a2Comp.popSample (c));
+        }
+    stageA2.process (l, r, n);
+    if (apvts.getRawParameterValue ("a2_enable")->load() < 0.5f)
+        for (int c = 0; c < 2; ++c)
+            juce::FloatVectorOperations::copy (chans[c], compBuffer.getReadPointer (c), n);
+
+    stageV76.process (l, r, n);
+    os.processSamplesDown (block);
+
+    // --- AUTO TRIM (RMS uscita = RMS ingresso), VOLUME FINALE, BYPASS ---
+    const bool trimOn = apvts.getRawParameterValue ("auto_trim")->load() > 0.5f;
+    smBypass.setTargetValue (apvts.getRawParameterValue ("global_bypass")->load() > 0.5f ? 1.0f : 0.0f);
+    const double k = 1.0 - std::exp (-1.0 / (0.3 * hostRate));
+
     for (int i = 0; i < numSamples; ++i)
     {
-        const float g = smOutputGain.getNextValue();
-        left[i]  *= g;
-        right[i] *= g;
+        const float dl = dryBuffer.getSample (0, i), dr = dryBuffer.getSample (1, i);
+        const double pIn  = 0.5 * (dl * dl + dr * dr);
+        const double pOut = 0.5 * (left[i] * left[i] + right[i] * right[i]);
+
+        if (pIn > 1.0e-6)       // sotto -60 dBFS la compensazione resta ferma
+        {
+            inPower  += k * (pIn - inPower);
+            outPower += k * (pOut - outPower);
+        }
+        if ((i & 31) == 0)
+        {
+            float trim = 1.0f;
+            if (trimOn && inPower > 1.0e-9 && outPower > 1.0e-9)
+                trim = juce::jlimit (0.063f, 15.8f, static_cast<float> (std::sqrt (inPower / outPower)));
+            smTrim.setTargetValue (trim);
+        }
+
+        const float g = smTrim.getNextValue() * smOutputGain.getNextValue();
+        const float dryMix = smBypass.getNextValue();
+        left[i]  = left[i]  * g * (1.0f - dryMix) + dl * dryMix;
+        right[i] = right[i] * g * (1.0f - dryMix) + dr * dryMix;
     }
 
-    outputPeakL.store (juce::jmax (outputPeakL.load(), buffer.getMagnitude (0, 0, numSamples)));
-    outputPeakR.store (juce::jmax (outputPeakR.load(), buffer.getMagnitude (1, 0, numSamples)));
+    meter (outputPeakL, outputPeakR);
 }
 
 //==============================================================================

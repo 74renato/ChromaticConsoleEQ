@@ -113,7 +113,7 @@ void AnalogStageA1::process (float* left, float* right, int numSamples)
 
             // 1. Timing offset meccanico (delay frazionario, base 1 campione costante)
             s.timingLine.push (x);
-            x = s.timingLine.read (1.0f + jitter);
+            x = s.timingLine.read ((1.0f + jitter) * rateScale);
 
             // 2. Detector locale veloce (program-dependence istantanea per voce)
             const float f = s.fast.process (x);

@@ -53,8 +53,13 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> eqBypassAtt;
 
     RotaryControl outGainCtrl;
-    ui::LedMeter outMeter;
+    ui::LedMeter inMeter, outMeter;
+    juce::TextButton bypassBtn { "BYPASS" }, autoTrimBtn { "AUTO TRIM" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, autoTrimAtt;
     ui::SetupOverlay setupOverlay;
+    juce::Label osRealtimeLabel, osRenderLabel;
+    juce::ComboBox osRealtimeBox, osRenderBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osRealtimeAtt, osRenderAtt;
 
     // --- 10 Controlli EQ SSL Cromatico + Bell ---
     RotaryControl hpfCtrl, lpfCtrl;

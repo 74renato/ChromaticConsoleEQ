@@ -24,7 +24,8 @@ void layoutKnob (juce::Component& parent, auto& ctrl, juce::Rectangle<int> area)
 
 PluginEditor::PluginEditor (PluginProcessor& p)
     : AudioProcessorEditor (&p), processorRef (p),
-      outMeter (p.outputPeakL, p.outputPeakR)
+      inMeter ("IN", p.inputPeakL, p.inputPeakR),
+      outMeter ("OUT", p.outputPeakL, p.outputPeakR)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -38,7 +39,17 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         b->getProperties().set ("isTab", true);
     for (auto* b : { &tabA1Btn, &tabA2Btn, &tabV76Btn })
         b->getProperties().set ("hasLed", true);
+    addAndMakeVisible (inMeter);
     addAndMakeVisible (outMeter);
+
+    addAndMakeVisible (bypassBtn);
+    configureVintageButton (bypassBtn);
+    bypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "global_bypass", bypassBtn);
+    addAndMakeVisible (autoTrimBtn);
+    configureVintageButton (autoTrimBtn);
+    autoTrimAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "auto_trim", autoTrimBtn);
 
     tabEqBtn.onClick  = [this] { setActiveTab (ActiveTab::EQ); };
     tabA1Btn.onClick  = [this] { setActiveTab (ActiveTab::StageA1); };
@@ -135,6 +146,17 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         processorRef.apvts, "tuning_432", tuning432Btn);
 
     setupOverlay.addAndMakeVisible (closeSetupBtn);
+
+    osRealtimeBox.addItemList ({ "2x", "4x" }, 1);
+    osRenderBox.addItemList ({ "2x", "4x", "8x" }, 1);
+    osRealtimeLabel.setText ("Oversampling realtime", juce::dontSendNotification);
+    osRenderLabel.setText ("Oversampling render", juce::dontSendNotification);
+    for (auto* c : std::initializer_list<juce::Component*> { &osRealtimeLabel, &osRealtimeBox, &osRenderLabel, &osRenderBox })
+        setupOverlay.addAndMakeVisible (c);
+    osRealtimeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processorRef.apvts, "os_realtime", osRealtimeBox);
+    osRenderAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processorRef.apvts, "os_render", osRenderBox);
     closeSetupBtn.onClick = [this] { toggleSetupOverlay (false); };
 
     // Listener sui parametri cromatici e sull'intonazione 432/440 Hz
@@ -406,11 +428,16 @@ void PluginEditor::resized()
     tabV76Btn.setBounds (topBar.removeFromLeft (tabW).reduced (2));
     setupBtn.setBounds  (topBar.removeFromRight (74).reduced (2));
     eqBypassBtn.setBounds (topBar.removeFromRight (94).reduced (2));
+    topBar.removeFromRight (6);
+    bypassBtn.setBounds (topBar.removeFromRight (90).reduced (2));
 
     auto output = outputPanelBounds().reduced (8, 10);
     layoutKnob (*this, outGainCtrl, output.removeFromTop (130).withSizeKeepingCentre (96, 130));
-    output.removeFromTop (14);
-    outMeter.setBounds (output.withSizeKeepingCentre (64, output.getHeight()));
+    output.removeFromTop (6);
+    autoTrimBtn.setBounds (output.removeFromTop (28));
+    output.removeFromTop (8);
+    inMeter.setBounds (output.removeFromLeft (output.getWidth() / 2).reduced (1, 0));
+    outMeter.setBounds (output.reduced (1, 0));
 
     auto mainArea = mainPanelBounds().reduced (8, 6);
 
@@ -492,7 +519,17 @@ void PluginEditor::resized()
     }
 
     setupOverlay.setBounds (getLocalBounds());
-    auto modal = ui::SetupOverlay::modalFor (getLocalBounds()).reduced (48, 52);
-    tuning432Btn.setBounds  (modal.removeFromTop (46));
-    closeSetupBtn.setBounds (modal.removeFromBottom (38).withSizeKeepingCentre (120, 34));
+    auto modal = ui::SetupOverlay::modalFor (getLocalBounds()).reduced (48, 0);
+    modal.removeFromTop (52);
+    tuning432Btn.setBounds (modal.removeFromTop (44));
+    modal.removeFromTop (16);
+    auto row = modal.removeFromTop (32);
+    osRealtimeBox.setBounds (row.removeFromRight (100));
+    osRealtimeLabel.setBounds (row);
+    modal.removeFromTop (10);
+    row = modal.removeFromTop (32);
+    osRenderBox.setBounds (row.removeFromRight (100));
+    osRenderLabel.setBounds (row);
+    modal.removeFromTop (20);
+    closeSetupBtn.setBounds (modal.removeFromTop (34).withSizeKeepingCentre (120, 34));
 }

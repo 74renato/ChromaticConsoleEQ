@@ -40,6 +40,7 @@ public:
     };
 
     void prepare (double sampleRateOS, int maxBlockSize);
+    void setRateScale (int factor) noexcept { rateScale = 0.5f * float (factor >= 1 ? factor : 2); }   // 1.0 = 2x
     void setVoiceIndex (uint32_t index);   // 0..15 voci, 16 = external in
     void reset();
     void setParams (const Params& p);      // una volta per blocco
@@ -59,6 +60,7 @@ private:
 
     void rebuildTolerance();
 
+    float rateScale = 1.0f;
     double sr = 96000.0;
     Params target{};
     pdan::Smoother smDrive, smAsym, smSlew, smVel, smEf, smTiming;
