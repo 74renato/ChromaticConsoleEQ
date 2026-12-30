@@ -1,48 +1,454 @@
 #include "PluginEditor.h"
+#include "dsp/ChromaticSSLEQ.h"
+
+namespace
+{
+void configureVintageButton (juce::TextButton& btn, bool hasLed = true)
+{
+    btn.setClickingTogglesState (true);
+    btn.getProperties().set ("hasLed", hasLed);
+}
+
+void layoutKnob (juce::Component& parent, auto& ctrl, juce::Rectangle<int> area)
+{
+    ctrl.titleLabel.setVisible (true);
+    ctrl.slider.setVisible (true);
+    ctrl.valueLabel.setVisible (true);
+
+    ctrl.titleLabel.setBounds (area.removeFromTop (18));
+    ctrl.valueLabel.setBounds (area.removeFromBottom (18));
+    ctrl.slider.setBounds (area.reduced (2));
+    juce::ignoreUnused (parent);
+}
+} // namespace
 
 PluginEditor::PluginEditor (PluginProcessor& p)
     : AudioProcessorEditor (&p), processorRef (p)
 {
-    juce::ignoreUnused (processorRef);
+    setLookAndFeel (&lookAndFeel);
 
-    addAndMakeVisible (inspectButton);
+    // Tab di navigazione (non sono toggle APVTS, gestiscono solo la vista)
+    for (auto* b : { &tabEqBtn, &tabA1Btn, &tabA2Btn, &tabV76Btn, &setupBtn })
+    {
+        addAndMakeVisible (*b);
+        b->setClickingTogglesState (false);
+    }
 
-    // this chunk of code instantiates and opens the melatonin inspector
-    inspectButton.onClick = [&] {
-        if (!inspector)
-        {
-            inspector = std::make_unique<melatonin::Inspector> (*this);
-            inspector->onClose = [this]() { inspector.reset(); };
-        }
+    tabEqBtn.onClick  = [this] { setActiveTab (ActiveTab::EQ); };
+    tabA1Btn.onClick  = [this] { setActiveTab (ActiveTab::StageA1); };
+    tabA2Btn.onClick  = [this] { setActiveTab (ActiveTab::StageA2); };
+    tabV76Btn.onClick = [this] { setActiveTab (ActiveTab::StageV76); };
+    setupBtn.onClick  = [this] { toggleSetupOverlay (! setupVisible); };
 
-        inspector->setVisible (true);
-    };
+    addAndMakeVisible (eqBypassBtn);
+    configureVintageButton (eqBypassBtn);
+    eqBypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "eq_bypass", eqBypassBtn);
 
-    // Make sure that before the constructor has finished, you've set the
-    // editor's size to whatever you need it to be.
-    setSize (400, 300);
+    setupRotary (outGainCtrl, "out_gain", "OUTPUT dB", false);
+
+    // --- 10 CONTROLLI EQ SSL CROMATICO ---
+    setupRotary (hpfCtrl,     "hpf_step", "HPF",      true, true, dsp::ChromaticSSLEQ::kHpfMin);
+    setupRotary (lpfCtrl,     "lpf_step", "LPF",      true, true, dsp::ChromaticSSLEQ::kLpfMin);
+    setupRotary (lfFreqCtrl,  "lf_note",  "LF NOTE",  true, true, dsp::ChromaticSSLEQ::kLfMin);
+    setupRotary (lfGainCtrl,  "lf_gain",  "LF GAIN",  false);
+    setupRotary (lmfFreqCtrl, "lmf_note", "LMF NOTE", true, true, dsp::ChromaticSSLEQ::kLmfMin);
+    setupRotary (lmfGainCtrl, "lmf_gain", "LMF GAIN", false);
+    setupRotary (lmfQCtrl,    "lmf_q",    "LMF Q",    false);
+    setupRotary (hmfFreqCtrl, "hmf_note", "HMF NOTE", true, true, dsp::ChromaticSSLEQ::kHmfMin);
+    setupRotary (hmfGainCtrl, "hmf_gain", "HMF GAIN", false);
+    setupRotary (hmfQCtrl,    "hmf_q",    "HMF Q",    false);
+    setupRotary (hfFreqCtrl,  "hf_note",  "HF NOTE",  true, true, dsp::ChromaticSSLEQ::kHfMin);
+    setupRotary (hfGainCtrl,  "hf_gain",  "HF GAIN",  false);
+
+    addAndMakeVisible (lfBellBtn);
+    configureVintageButton (lfBellBtn);
+    lfBellAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "lf_bell", lfBellBtn);
+
+    addAndMakeVisible (hfBellBtn);
+    configureVintageButton (hfBellBtn);
+    hfBellAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "hf_bell", hfBellBtn);
+
+    // --- STADIO A1 ---
+    addChildComponent (a1EnableBtn);
+    configureVintageButton (a1EnableBtn);
+    a1EnableAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "a1_enable", a1EnableBtn);
+    setupRotary (a1Drive,  "a1_drive",  "DRIVE",     false);
+    setupRotary (a1Asym,   "a1_asym",   "ASYMMETRY", false);
+    setupRotary (a1Slew,   "a1_slew",   "SLEW RATE", false);
+    setupRotary (a1Tol,    "a1_tol",    "TOLERANCE", false);
+    setupRotary (a1Timing, "a1_timing", "TIMING",    false);
+    setupRotary (a1Trim,   "a1_trim",   "TRIM dB",   false);
+
+    // --- STADIO A2 ---
+    addChildComponent (a2EnableBtn);
+    configureVintageButton (a2EnableBtn);
+    a2EnableAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "a2_enable", a2EnableBtn);
+    a2ModelBox.addItemList ({ "Tape", "Vinyl", "Console" }, 1);
+    addChildComponent (a2ModelBox);
+    a2ModelAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processorRef.apvts, "a2_model", a2ModelBox);
+    setupRotary (a2Bump,  "a2_bump",  "HEAD BUMP", false);
+    setupRotary (a2Sag,   "a2_sag",   "VOLT SAG",  false);
+    setupRotary (a2Tape,  "a2_tape",  "SATURATION",false);
+    setupRotary (a2Warm,  "a2_warm",  "WARMTH",    false);
+    setupRotary (a2Move,  "a2_move",  "WOW/FLUT",  false);
+    setupRotary (a2Space, "a2_space", "CROSSTALK", false);
+    setupRotary (a2Trim,  "a2_trim",  "TRIM dB",   false);
+
+    // --- STADIO V76 ---
+    addChildComponent (v76EnableBtn);
+    configureVintageButton (v76EnableBtn);
+    v76EnableAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "v76_enable", v76EnableBtn);
+    addChildComponent (v76AutoGainBtn);
+    configureVintageButton (v76AutoGainBtn);
+    v76AutoGainAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "v76_autogain", v76AutoGainBtn);
+    v76LowCutBox.addItemList ({ "Gerade (Off)", "80 Hz", "300 Hz" }, 1);
+    addChildComponent (v76LowCutBox);
+    v76LowCutAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processorRef.apvts, "v76_lowcut", v76LowCutBox);
+    setupRotary (v76Drive,  "v76_drive",   "DRIVE",      false);
+    setupRotary (v76InGain, "v76_in_gain", "VERSTÄRKUNG",false);
+    setupRotary (v76Asym,   "v76_asym",    "ASYMMETRY",  false);
+    setupRotary (v76Char,   "v76_char",    "CHARACTER",  false);
+    setupRotary (v76Sag,    "v76_sag",     "TUBE SAG",   false);
+    setupRotary (v76HfRes,  "v76_hf_res",  "3kHz / HF",  false);
+    setupRotary (v76Nfb,    "v76_nfb",     "FEEDBACK",   false);
+    setupRotary (v76Hyst,   "v76_hyst",    "HYSTERESIS", false);
+    // --- FINESTRA / OVERLAY SETUP ---
+    addChildComponent (tuning432Btn);
+    configureVintageButton (tuning432Btn);
+    tuning432Att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processorRef.apvts, "tuning_432", tuning432Btn);
+
+    addChildComponent (closeSetupBtn);
+    closeSetupBtn.onClick = [this] { toggleSetupOverlay (false); };
+
+    // Listener sui parametri cromatici e sull'intonazione 432/440 Hz
+    for (const auto* id : { "tuning_432", "hpf_step", "lpf_step", "lf_note", "lmf_note", "hmf_note", "hf_note" })
+        processorRef.apvts.addParameterListener (id, this);
+
+    updateChromaticLabels();
+    setActiveTab (ActiveTab::EQ);
+    setSize (920, 500);
 }
 
 PluginEditor::~PluginEditor()
 {
+    for (const auto* id : { "tuning_432", "hpf_step", "lpf_step", "lf_note", "lmf_note", "hmf_note", "hf_note" })
+        processorRef.apvts.removeParameterListener (id, this);
+    setLookAndFeel (nullptr);
+}
+
+void PluginEditor::parameterChanged (const juce::String&, float)
+{
+    juce::MessageManager::callAsync ([safeThis = juce::Component::SafePointer<PluginEditor> (this)]
+    {
+        if (safeThis != nullptr)
+            safeThis->updateChromaticLabels();
+    });
+}
+
+void PluginEditor::setupRotary (RotaryControl& ctrl, const juce::String& paramId, const juce::String& title,
+                                bool isStepped, bool isChromaticNote, int midiOffset)
+{
+    ctrl.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    ctrl.slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    ctrl.slider.getProperties().set ("stepped", isStepped);
+    ctrl.slider.getProperties().set ("isChromatic", isChromaticNote);
+    ctrl.slider.getProperties().set ("midiOffset", midiOffset);
+
+    ctrl.titleLabel.setText (title, juce::dontSendNotification);
+    ctrl.titleLabel.setJustificationType (juce::Justification::centred);
+    ctrl.titleLabel.setFont (juce::FontOptions (11.5f, juce::Font::bold));
+
+    ctrl.valueLabel.setJustificationType (juce::Justification::centred);
+    ctrl.valueLabel.setFont (juce::FontOptions (11.0f, juce::Font::plain));
+
+    addAndMakeVisible (ctrl.slider);
+    addAndMakeVisible (ctrl.titleLabel);
+    addAndMakeVisible (ctrl.valueLabel);
+
+    ctrl.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
+        processorRef.apvts, paramId, ctrl.slider);
+
+    if (! isChromaticNote)
+    {
+        ctrl.slider.onValueChange = [&ctrl]
+        {
+            const double v = ctrl.slider.getValue();
+            ctrl.valueLabel.setText (juce::String (v, 1), juce::dontSendNotification);
+        };
+        ctrl.slider.onValueChange();
+    }
+}
+
+void PluginEditor::updateChromaticLabels()
+{
+    const bool is432 = processorRef.apvts.getRawParameterValue ("tuning_432")->load() > 0.5f;
+    tuning432Btn.setButtonText (is432 ? "INTONAZIONE: 432 Hz" : "INTONAZIONE: 440 Hz");
+
+    auto formatFilter = [is432] (RotaryControl& c, int minMidi)
+    {
+        const int step = static_cast<int> (std::lround (c.slider.getValue()));
+        if (step <= 0)
+        {
+            c.valueLabel.setText ("OFF", juce::dontSendNotification);
+            return;
+        }
+        const int midi = minMidi + (step - 1);
+        const double hz = dsp::ChromaticSSLEQ::midiToFreq (midi, is432);
+        c.valueLabel.setText (PluginProcessor::getMidiNoteName (midi) + " " + juce::String (std::lround (hz)) + "Hz",
+                              juce::dontSendNotification);
+    };
+
+    auto formatBand = [is432] (RotaryControl& c, int minMidi)
+    {
+        const int idx = static_cast<int> (std::lround (c.slider.getValue()));
+        const int midi = minMidi + idx;
+        const double hz = dsp::ChromaticSSLEQ::midiToFreq (midi, is432);
+        c.valueLabel.setText (PluginProcessor::getMidiNoteName (midi) + " " + juce::String (std::lround (hz)) + "Hz",
+                              juce::dontSendNotification);
+    };
+
+    formatFilter (hpfCtrl, dsp::ChromaticSSLEQ::kHpfMin);
+    formatFilter (lpfCtrl, dsp::ChromaticSSLEQ::kLpfMin);
+    formatBand (lfFreqCtrl,  dsp::ChromaticSSLEQ::kLfMin);
+    formatBand (lmfFreqCtrl, dsp::ChromaticSSLEQ::kLmfMin);
+    formatBand (hmfFreqCtrl, dsp::ChromaticSSLEQ::kHmfMin);
+    formatBand (hfFreqCtrl,  dsp::ChromaticSSLEQ::kHfMin);
+}
+void PluginEditor::setActiveTab (ActiveTab tab)
+{
+    currentTab = tab;
+    setupVisible = false;
+
+    auto setGroupVisible = [] (std::initializer_list<RotaryControl*> list, bool vis)
+    {
+        for (auto* c : list)
+        {
+            c->slider.setVisible (vis);
+            c->titleLabel.setVisible (vis);
+            c->valueLabel.setVisible (vis);
+        }
+    };
+
+    const bool isEq  = (tab == ActiveTab::EQ);
+    const bool isA1  = (tab == ActiveTab::StageA1);
+    const bool isA2  = (tab == ActiveTab::StageA2);
+    const bool isV76 = (tab == ActiveTab::StageV76);
+
+    setGroupVisible ({ &hpfCtrl, &lpfCtrl, &lfFreqCtrl, &lfGainCtrl,
+                       &lmfFreqCtrl, &lmfGainCtrl, &lmfQCtrl,
+                       &hmfFreqCtrl, &hmfGainCtrl, &hmfQCtrl,
+                       &hfFreqCtrl, &hfGainCtrl }, isEq);
+    lfBellBtn.setVisible (isEq);
+    hfBellBtn.setVisible (isEq);
+
+    a1EnableBtn.setVisible (isA1);
+    setGroupVisible ({ &a1Drive, &a1Asym, &a1Slew, &a1Tol, &a1Timing, &a1Trim }, isA1);
+
+    a2EnableBtn.setVisible (isA2);
+    a2ModelBox.setVisible (isA2);
+    setGroupVisible ({ &a2Bump, &a2Sag, &a2Tape, &a2Warm, &a2Move, &a2Space, &a2Trim }, isA2);
+
+    v76EnableBtn.setVisible (isV76);
+    v76AutoGainBtn.setVisible (isV76);
+    v76LowCutBox.setVisible (isV76);
+    setGroupVisible ({ &v76Drive, &v76InGain, &v76Asym, &v76Char, &v76Sag, &v76HfRes, &v76Nfb, &v76Hyst }, isV76);
+
+    tuning432Btn.setVisible (false);
+    closeSetupBtn.setVisible (false);
+
+    resized();
+    repaint();
+}
+
+void PluginEditor::toggleSetupOverlay (bool show)
+{
+    setupVisible = show;
+    tuning432Btn.setVisible (show);
+    closeSetupBtn.setVisible (show);
+    if (show)
+    {
+        tuning432Btn.toFront (false);
+        closeSetupBtn.toFront (false);
+    }
+    repaint();
+}
+
+void PluginEditor::renderBackgroundCache()
+{
+    const int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0) return;
+
+    backgroundCache = juce::Image (juce::Image::RGB, w, h, true);
+    juce::Graphics g (backgroundCache);
+
+    // Chassis grigio-verde broadcast V76 / V276
+    g.fillAll (ui::Palette::chassisBase);
+
+    // Cornice metallica smussata e viti agli angoli
+    g.setColour (ui::Palette::chassisLight);
+    g.drawRect (0, 0, w, h, 2);
+    g.setColour (ui::Palette::chassisDark);
+    g.drawRect (2, 2, w - 4, h - 4, 2);
+
+    auto drawScrew = [&g] (float cx, float cy)
+    {
+        g.setColour (ui::Palette::chassisDark);
+        g.fillEllipse (cx - 7.0f, cy - 7.0f, 14.0f, 14.0f);
+        g.setColour (ui::Palette::inkBlack);
+        g.drawEllipse (cx - 7.0f, cy - 7.0f, 14.0f, 14.0f, 1.2f);
+        g.drawLine (cx - 5.0f, cy - 2.0f, cx + 5.0f, cy + 2.0f, 1.5f);
+    };
+    drawScrew (16.0f, 16.0f);
+    drawScrew (float (w) - 16.0f, 16.0f);
+    drawScrew (16.0f, float (h) - 16.0f);
+    drawScrew (float (w) - 16.0f, float (h) - 16.0f);
+
+    // Header separatore e targhetta modello
+    g.setColour (ui::Palette::inkBlack);
+    g.drawLine (28.0f, 56.0f, float (w) - 28.0f, 56.0f, 1.5f);
+    g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+    g.drawText ("V76 / CHROMATIC CONSOLE", 34, 14, 260, 28, juce::Justification::centredLeft);
+
+    // Griglia colonne pannello principale
+    auto body = juce::Rectangle<int> (28, 68, w - 160, h - 92);
+    g.setColour (ui::Palette::panelInset.withAlpha (0.55f));
+    g.fillRoundedRectangle (body.toFloat(), 4.0f);
+    g.setColour (ui::Palette::inkBlack.withAlpha (0.6f));
+    g.drawRoundedRectangle (body.toFloat(), 4.0f, 1.2f);
 }
 
 void PluginEditor::paint (juce::Graphics& g)
 {
-    // (Our component is opaque, so we must completely fill the background with a solid colour)
-    g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
+    if (backgroundCache.isNull() || backgroundCache.getWidth() != getWidth() || backgroundCache.getHeight() != getHeight())
+        renderBackgroundCache();
 
-    auto area = getLocalBounds();
-    g.setColour (juce::Colours::white);
-    g.setFont (16.0f);
-    auto helloWorld = juce::String ("Hello from ") + PRODUCT_NAME_WITHOUT_VERSION + " v" VERSION + " running in " + CMAKE_BUILD_TYPE;
-    g.drawText (helloWorld, area.removeFromTop (150), juce::Justification::centred, false);
+    g.drawImageAt (backgroundCache, 0, 0);
+
+    // Finestra modale SETUP
+    if (setupVisible)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.65f));
+        g.fillAll();
+
+        auto modal = getLocalBounds().withSizeKeepingCentre (380, 230);
+        g.setColour (ui::Palette::chassisBase);
+        g.fillRoundedRectangle (modal.toFloat(), 6.0f);
+        g.setColour (ui::Palette::inkBlack);
+        g.drawRoundedRectangle (modal.toFloat(), 6.0f, 2.0f);
+
+        g.setFont (juce::FontOptions (15.0f, juce::Font::bold));
+        g.drawText ("SETUP & RIFERIMENTO INTONAZIONE", modal.removeFromTop (44), juce::Justification::centred);
+    }
 }
 
 void PluginEditor::resized()
 {
-    // layout the positions of your child components here
-    auto area = getLocalBounds();
-    area.removeFromBottom(50);
-    inspectButton.setBounds (getLocalBounds().withSizeKeepingCentre(100, 50));
+    auto area = getLocalBounds().reduced (32, 14);
+    auto topBar = area.removeFromTop (36);
+
+    topBar.removeFromLeft (255); // spazio titolo
+    const int tabW = 78;
+    tabEqBtn.setBounds  (topBar.removeFromLeft (tabW).reduced (2));
+    tabA1Btn.setBounds  (topBar.removeFromLeft (tabW).reduced (2));
+    tabA2Btn.setBounds  (topBar.removeFromLeft (tabW).reduced (2));
+    tabV76Btn.setBounds (topBar.removeFromLeft (tabW).reduced (2));
+    setupBtn.setBounds  (topBar.removeFromRight (74).reduced (2));
+    eqBypassBtn.setBounds (topBar.removeFromRight (94).reduced (2));
+
+    area.removeFromTop (16);
+    auto masterCol = area.removeFromRight (115);
+    layoutKnob (*this, outGainCtrl, masterCol.withSizeKeepingCentre (96, 130));
+
+    auto mainArea = area.reduced (8, 8);
+
+    if (currentTab == ActiveTab::EQ)
+    {
+        const int colW = mainArea.getWidth() / 5;
+        auto cFilt = mainArea.removeFromLeft (colW);
+        auto cLf   = mainArea.removeFromLeft (colW);
+        auto cLmf  = mainArea.removeFromLeft (colW);
+        auto cHmf  = mainArea.removeFromLeft (colW);
+        auto cHf   = mainArea;
+
+        layoutKnob (*this, hpfCtrl, cFilt.removeFromTop (145).reduced (10, 4));
+        layoutKnob (*this, lpfCtrl, cFilt.removeFromTop (145).reduced (10, 4));
+
+        layoutKnob (*this, lfFreqCtrl, cLf.removeFromTop (135).reduced (10, 4));
+        layoutKnob (*this, lfGainCtrl, cLf.removeFromTop (135).reduced (10, 4));
+        lfBellBtn.setBounds (cLf.removeFromTop (34).reduced (22, 4));
+
+        layoutKnob (*this, lmfFreqCtrl, cLmf.removeFromTop (125).reduced (10, 2));
+        layoutKnob (*this, lmfGainCtrl, cLmf.removeFromTop (125).reduced (10, 2));
+        layoutKnob (*this, lmfQCtrl,    cLmf.removeFromTop (125).reduced (10, 2));
+
+        layoutKnob (*this, hmfFreqCtrl, cHmf.removeFromTop (125).reduced (10, 2));
+        layoutKnob (*this, hmfGainCtrl, cHmf.removeFromTop (125).reduced (10, 2));
+        layoutKnob (*this, hmfQCtrl,    cHmf.removeFromTop (125).reduced (10, 2));
+
+        layoutKnob (*this, hfFreqCtrl, cHf.removeFromTop (135).reduced (10, 4));
+        layoutKnob (*this, hfGainCtrl, cHf.removeFromTop (135).reduced (10, 4));
+        hfBellBtn.setBounds (cHf.removeFromTop (34).reduced (22, 4));
+    }
+    else if (currentTab == ActiveTab::StageA1)
+    {
+        auto top = mainArea.removeFromTop (40);
+        a1EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
+        const int w = mainArea.getWidth() / 3;
+        auto r1 = mainArea.removeFromTop (155);
+        layoutKnob (*this, a1Drive,  r1.removeFromLeft (w).reduced (24, 6));
+        layoutKnob (*this, a1Asym,   r1.removeFromLeft (w).reduced (24, 6));
+        layoutKnob (*this, a1Slew,   r1.reduced (24, 6));
+        auto r2 = mainArea.removeFromTop (155);
+        layoutKnob (*this, a1Tol,    r2.removeFromLeft (w).reduced (24, 6));
+        layoutKnob (*this, a1Timing, r2.removeFromLeft (w).reduced (24, 6));
+        layoutKnob (*this, a1Trim,   r2.reduced (24, 6));
+    }
+    else if (currentTab == ActiveTab::StageA2)
+    {
+        auto top = mainArea.removeFromTop (40);
+        a2EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
+        a2ModelBox.setBounds  (top.removeFromLeft (140).reduced (4));
+        const int w = mainArea.getWidth() / 4;
+        auto r1 = mainArea.removeFromTop (155);
+        layoutKnob (*this, a2Bump, r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, a2Sag,  r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, a2Tape, r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, a2Warm, r1.reduced (14, 6));
+        auto r2 = mainArea.removeFromTop (155);
+        layoutKnob (*this, a2Move,  r2.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, a2Space, r2.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, a2Trim,  r2.removeFromLeft (w).reduced (14, 6));
+    }
+    else if (currentTab == ActiveTab::StageV76)
+    {
+        auto top = mainArea.removeFromTop (40);
+        v76EnableBtn.setBounds   (top.removeFromLeft (130).reduced (4));
+        v76AutoGainBtn.setBounds (top.removeFromLeft (130).reduced (4));
+        v76LowCutBox.setBounds   (top.removeFromLeft (140).reduced (4));
+        const int w = mainArea.getWidth() / 4;
+        auto r1 = mainArea.removeFromTop (155);
+        layoutKnob (*this, v76Drive,  r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76InGain, r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76Asym,   r1.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76Char,   r1.reduced (14, 6));
+        auto r2 = mainArea.removeFromTop (155);
+        layoutKnob (*this, v76Sag,   r2.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76HfRes, r2.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76Nfb,   r2.removeFromLeft (w).reduced (14, 6));
+        layoutKnob (*this, v76Hyst,  r2.reduced (14, 6));
+    }
+
+    auto modal = getLocalBounds().withSizeKeepingCentre (380, 230).reduced (28, 52);
+    tuning432Btn.setBounds  (modal.removeFromTop (46));
+    closeSetupBtn.setBounds (modal.removeFromBottom (38).withSizeKeepingCentre (120, 34));
 }

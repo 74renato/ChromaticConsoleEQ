@@ -1,10 +1,12 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
 
-#if (MSVC)
-#include "ipps.h"
-#endif
+#include "dsp/AnalogStageA1.h"
+#include "dsp/AnalogStageA2.h"
+#include "dsp/V76TubeStage.h"
+#include "dsp/ChromaticSSLEQ.h"
 
 class PluginProcessor : public juce::AudioProcessor
 {
@@ -38,6 +40,23 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    juce::AudioProcessorValueTreeState apvts;
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+
+    // Helper per la GUI per mostrare il nome della nota e la frequenza in Hz
+    static juce::String getMidiNoteName (int midiNote);
+
 private:
+    void syncParameters();
+
+    // Catena DSP fissa: In -> A1 (2x OS) -> ChromaticSSLEQ -> A2 -> V76 -> OutGain
+    juce::dsp::Oversampling<float> oversamplingA1 { 2, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true };
+    AnalogStageA1       stageA1;
+    dsp::ChromaticSSLEQ stageEQ;
+    AnalogStageA2       stageA2;
+    tube::V76Stereo     stageV76;
+
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> smOutputGain;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginProcessor)
 };

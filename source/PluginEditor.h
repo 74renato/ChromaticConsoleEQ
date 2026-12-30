@@ -1,25 +1,89 @@
 #pragma once
 
+#include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
-#include "BinaryData.h"
-#include "melatonin_inspector/melatonin_inspector.h"
+#include "ui/VintageLookAndFeel.h"
 
-//==============================================================================
-class PluginEditor : public juce::AudioProcessorEditor
+class PluginEditor : public juce::AudioProcessorEditor,
+                     private juce::AudioProcessorValueTreeState::Listener
 {
 public:
     explicit PluginEditor (PluginProcessor&);
     ~PluginEditor() override;
 
-    //==============================================================================
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    // This reference is provided as a quick way for your editor to
-    // access the processor object that created it.
+    enum class ActiveTab { EQ = 0, StageA1, StageA2, StageV76 };
+
+    struct RotaryControl
+    {
+        juce::Slider slider;
+        juce::Label  titleLabel;
+        juce::Label  valueLabel;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    };
+
+    void setupRotary (RotaryControl& ctrl, const juce::String& paramId, const juce::String& title,
+                      bool isStepped, bool isChromaticNote = false, int midiOffset = 0);
+    void updateChromaticLabels();
+    void setActiveTab (ActiveTab tab);
+    void toggleSetupOverlay (bool show);
+    void renderBackgroundCache();
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+
     PluginProcessor& processorRef;
-    std::unique_ptr<melatonin::Inspector> inspector;
-    juce::TextButton inspectButton { "Inspect the UI" };
+    ui::VintageLookAndFeel lookAndFeel;
+    juce::Image backgroundCache;
+
+    ActiveTab currentTab = ActiveTab::EQ;
+    bool setupVisible = false;
+
+    // --- Barra superiore & Master ---
+    juce::TextButton tabEqBtn   { "EQ SSL" };
+    juce::TextButton tabA1Btn   { "A1 PRE" };
+    juce::TextButton tabA2Btn   { "A2 TAPE" };
+    juce::TextButton tabV76Btn  { "V76 TUBE" };
+    juce::TextButton setupBtn   { "SETUP" };
+    juce::TextButton eqBypassBtn { "EQ BYPASS" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> eqBypassAtt;
+
+    RotaryControl outGainCtrl;
+
+    // --- 10 Controlli EQ SSL Cromatico + Bell ---
+    RotaryControl hpfCtrl, lpfCtrl;
+    RotaryControl lfFreqCtrl, lfGainCtrl;
+    RotaryControl lmfFreqCtrl, lmfGainCtrl, lmfQCtrl;
+    RotaryControl hmfFreqCtrl, hmfGainCtrl, hmfQCtrl;
+    RotaryControl hfFreqCtrl, hfGainCtrl;
+
+    juce::TextButton lfBellBtn { "BELL" }, hfBellBtn { "BELL" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lfBellAtt, hfBellAtt;
+
+    // --- Controlli Stadio A1 ---
+    juce::TextButton a1EnableBtn { "A1 ACTIVE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> a1EnableAtt;
+    RotaryControl a1Drive, a1Asym, a1Slew, a1Tol, a1Timing, a1Trim;
+
+    // --- Controlli Stadio A2 ---
+    juce::TextButton a2EnableBtn { "A2 ACTIVE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> a2EnableAtt;
+    juce::ComboBox a2ModelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> a2ModelAtt;
+    RotaryControl a2Bump, a2Sag, a2Tape, a2Warm, a2Move, a2Space, a2Trim;
+
+    // --- Controlli Stadio V76 ---
+    juce::TextButton v76EnableBtn { "V76 ACTIVE" }, v76AutoGainBtn { "AUTO GAIN" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> v76EnableAtt, v76AutoGainAtt;
+    juce::ComboBox v76LowCutBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> v76LowCutAtt;
+    RotaryControl v76Drive, v76InGain, v76Asym, v76Char, v76Sag, v76HfRes, v76Nfb, v76Hyst;
+
+    // --- Finestra / Overlay SETUP (432 Hz / 440 Hz) ---
+    juce::TextButton tuning432Btn { "432 Hz / 440 Hz" };
+    juce::TextButton closeSetupBtn { "CHIUDI" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tuning432Att;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginEditor)
 };
