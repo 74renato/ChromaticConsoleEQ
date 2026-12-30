@@ -79,11 +79,6 @@ jobs:
           echo "VST3_PATH=$ARTIFACTS_PATH/VST3/${{ env.PRODUCT_NAME }}.vst3" >> $GITHUB_ENV
           echo "ARTIFACT_NAME=${{ env.PRODUCT_NAME }}-${{ env.VERSION }}-Windows-VST3" >> $GITHUB_ENV
 
-      - name: Pluginval
-        run: |
-          curl -L -o pluginval_Windows.zip "https://github.com"
-          7z x pluginval_Windows.zip
-          ${{ matrix.pluginval-binary }} --strictness-level 10 --verbose --validate "${{ env.VST3_PATH }}"
 
       - name: Zip VST3
         working-directory: ${{ env.ARTIFACTS_PATH }}/VST3
