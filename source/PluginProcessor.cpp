@@ -330,6 +330,9 @@ void PluginProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         left[i]  *= g;
         right[i] *= g;
     }
+
+    outputPeakL.store (juce::jmax (outputPeakL.load(), buffer.getMagnitude (0, 0, numSamples)));
+    outputPeakR.store (juce::jmax (outputPeakR.load(), buffer.getMagnitude (1, 0, numSamples)));
 }
 
 //==============================================================================

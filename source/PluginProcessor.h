@@ -41,6 +41,9 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+
+    // Picchi d'uscita letti dal meter della GUI
+    std::atomic<float> outputPeakL { 0.0f }, outputPeakR { 0.0f };
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     // Helper per la GUI per mostrare il nome della nota e la frequenza in Hz

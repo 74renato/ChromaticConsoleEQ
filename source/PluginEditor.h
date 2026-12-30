@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "ui/VintageLookAndFeel.h"
+#include "ui/ConsoleWidgets.h"
 
 class PluginEditor : public juce::AudioProcessorEditor,
                      private juce::AudioProcessorValueTreeState::Listener
@@ -31,6 +32,9 @@ private:
     void setActiveTab (ActiveTab tab);
     void toggleSetupOverlay (bool show);
     void renderBackgroundCache();
+    void updateStageLeds();
+    juce::Rectangle<int> mainPanelBounds() const;
+    juce::Rectangle<int> outputPanelBounds() const;
     void parameterChanged (const juce::String& parameterID, float newValue) override;
 
     PluginProcessor& processorRef;
@@ -38,10 +42,9 @@ private:
     juce::Image backgroundCache;
 
     ActiveTab currentTab = ActiveTab::EQ;
-    bool setupVisible = false;
 
     // --- Barra superiore & Master ---
-    juce::TextButton tabEqBtn   { "EQ SSL" };
+    juce::TextButton tabEqBtn   { "EQ" };
     juce::TextButton tabA1Btn   { "A1 PRE" };
     juce::TextButton tabA2Btn   { "A2 TAPE" };
     juce::TextButton tabV76Btn  { "V76 TUBE" };
@@ -50,6 +53,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> eqBypassAtt;
 
     RotaryControl outGainCtrl;
+    ui::LedMeter outMeter;
+    ui::SetupOverlay setupOverlay;
 
     // --- 10 Controlli EQ SSL Cromatico + Bell ---
     RotaryControl hpfCtrl, lpfCtrl;
