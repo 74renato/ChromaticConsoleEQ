@@ -162,7 +162,7 @@ public:
                                bool highlighted, bool down) override
     {
         auto b = button.getLocalBounds().toFloat().reduced (2.0f);
-        const bool isOn = button.getToggleState();
+        const bool isOn = button.getToggleState() && ! button.getProperties().getWithDefault ("neutral", false);
 
         if (down)
             b.translate (0.0f, 1.0f);
@@ -211,7 +211,8 @@ public:
             area.translate (0, 1);
 
         g.setFont (getTextButtonFont (button, button.getHeight()));
-        g.setColour (button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId
+        const bool isOn = button.getToggleState() && ! button.getProperties().getWithDefault ("neutral", false);
+        g.setColour (button.findColour (isOn ? juce::TextButton::textColourOnId
                                                                 : juce::TextButton::textColourOffId));
         g.drawFittedText (button.getButtonText(), area, juce::Justification::centred, 1);
     }

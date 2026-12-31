@@ -65,8 +65,25 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setupRotary (outGainCtrl, "out_gain", "OUTPUT dB", false);
 
     // --- 10 CONTROLLI EQ SSL CROMATICO ---
-    setupRotary (hpfCtrl,     "hpf_step", "HPF",      true, true, dsp::ChromaticSSLEQ::kHpfMin);
-    setupRotary (lpfCtrl,     "lpf_step", "LPF",      true, true, dsp::ChromaticSSLEQ::kLpfMin);
+    setupRotary (hpfCtrl,     "hpf_freq", "HPF",      false);
+    setupRotary (lpfCtrl,     "lpf_freq", "LPF",      false);
+    setupRotary (hpfResCtrl,  "hpf_res",  "RES",      false);
+    setupRotary (lpfResCtrl,  "lpf_res",  "RES",      false);
+
+    auto setupSlope = [this] (juce::TextButton& b, std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>& att,
+                              const char* id)
+    {
+        addAndMakeVisible (b);
+        configureVintageButton (b);
+        b.getProperties().set ("neutral", true);       // selettore, non interruttore: resta chiaro
+        b.getProperties().set ("hasLed", false);
+        b.onStateChange = [&b] { b.setButtonText (b.getToggleState() ? "24 dB" : "12 dB"); };
+        att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (processorRef.apvts, id, b);
+        b.onStateChange();
+    };
+    setupSlope (hpfSlopeBtn, hpfSlopeAtt, "hpf_slope");
+    setupSlope (lpfSlopeBtn, lpfSlopeAtt, "lpf_slope");
+
     setupRotary (lfFreqCtrl,  "lf_note",  "LF NOTE",  true, true, dsp::ChromaticSSLEQ::kLfMin);
     setupRotary (lfGainCtrl,  "lf_gain",  "LF GAIN",  false);
     setupRotary (lmfFreqCtrl, "lmf_note", "LMF NOTE", true, true, dsp::ChromaticSSLEQ::kLmfMin);
@@ -181,7 +198,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     closeSetupBtn.onClick = [this] { toggleSetupOverlay (false); };
 
     // Listener sui parametri cromatici e sull'intonazione 432/440 Hz
-    for (const auto* id : { "a1_enable", "a2_enable", "v76_enable", "tuning_432", "hpf_step", "lpf_step", "lf_note", "lmf_note", "hmf_note", "hf_note" })
+    for (const auto* id : { "a1_enable", "a2_enable", "v76_enable", "tuning_432", "lf_note", "lmf_note", "hmf_note", "hf_note" })
         processorRef.apvts.addParameterListener (id, this);
 
     updateChromaticLabels();
@@ -192,7 +209,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
 
 PluginEditor::~PluginEditor()
 {
-    for (const auto* id : { "a1_enable", "a2_enable", "v76_enable", "tuning_432", "hpf_step", "lpf_step", "lf_note", "lmf_note", "hmf_note", "hf_note" })
+    for (const auto* id : { "a1_enable", "a2_enable", "v76_enable", "tuning_432", "lf_note", "lmf_note", "hmf_note", "hf_note" })
         processorRef.apvts.removeParameterListener (id, this);
     setLookAndFeel (nullptr);
 }
@@ -263,20 +280,6 @@ void PluginEditor::updateChromaticLabels()
     const bool is432 = processorRef.apvts.getRawParameterValue ("tuning_432")->load() > 0.5f;
     tuning432Btn.setButtonText (is432 ? "INTONAZIONE: 432 Hz" : "INTONAZIONE: 440 Hz");
 
-    auto formatFilter = [is432] (RotaryControl& c, int minMidi)
-    {
-        const int step = static_cast<int> (std::lround (c.slider.getValue()));
-        if (step <= 0)
-        {
-            c.valueLabel.setText ("OFF", juce::dontSendNotification);
-            return;
-        }
-        const int midi = minMidi + (step - 1);
-        const double hz = dsp::ChromaticSSLEQ::midiToFreq (midi, is432);
-        c.valueLabel.setText (PluginProcessor::getMidiNoteName (midi) + " " + juce::String (std::lround (hz)) + "Hz",
-                              juce::dontSendNotification);
-    };
-
     auto formatBand = [is432] (RotaryControl& c, int minMidi)
     {
         const int idx = static_cast<int> (std::lround (c.slider.getValue()));
@@ -286,8 +289,6 @@ void PluginEditor::updateChromaticLabels()
                               juce::dontSendNotification);
     };
 
-    formatFilter (hpfCtrl, dsp::ChromaticSSLEQ::kHpfMin);
-    formatFilter (lpfCtrl, dsp::ChromaticSSLEQ::kLpfMin);
     formatBand (lfFreqCtrl,  dsp::ChromaticSSLEQ::kLfMin);
     formatBand (lmfFreqCtrl, dsp::ChromaticSSLEQ::kLmfMin);
     formatBand (hmfFreqCtrl, dsp::ChromaticSSLEQ::kHmfMin);
@@ -318,7 +319,9 @@ void PluginEditor::setActiveTab (ActiveTab tab)
     const bool isA2  = (tab == ActiveTab::StageA2);
     const bool isV76 = (tab == ActiveTab::StageV76);
 
-    setGroupVisible ({ &hpfCtrl, &lpfCtrl, &lfFreqCtrl, &lfGainCtrl,
+    hpfSlopeBtn.setVisible (isEq);
+    lpfSlopeBtn.setVisible (isEq);
+    setGroupVisible ({ &hpfCtrl, &lpfCtrl, &hpfResCtrl, &lpfResCtrl, &lfFreqCtrl, &lfGainCtrl,
                        &lmfFreqCtrl, &lmfGainCtrl, &lmfQCtrl,
                        &hmfFreqCtrl, &hmfGainCtrl, &hmfQCtrl,
                        &hfFreqCtrl, &hfGainCtrl }, isEq);
@@ -488,8 +491,19 @@ void PluginEditor::resized()
         auto cHmf  = mainArea.removeFromLeft (colW);
         auto cHf   = mainArea;
 
-        layoutKnob (*this, hpfCtrl, cFilt.removeFromTop (145).reduced (10, 4));
-        layoutKnob (*this, lpfCtrl, cFilt.removeFromTop (145).reduced (10, 4));
+        // Filtri: cutoff, sotto mini RES con valore e selettore 12/24
+        auto filterBlock = [this, &cFilt] (RotaryControl& freq, RotaryControl& resonance, juce::TextButton& slope)
+        {
+            auto block = cFilt.removeFromTop (cFilt.getHeight() > 250 ? 199 : cFilt.getHeight());
+            layoutKnob (*this, freq, block.removeFromTop (125).reduced (20, 1));
+            auto row = block.reduced (6, 2);
+            layoutKnob (*this, resonance, row.removeFromLeft (58).withSizeKeepingCentre (58, 70));
+            resonance.valueLabel.setBounds (row.removeFromTop (row.getHeight() / 2).withSizeKeepingCentre (66, 18));
+            resonance.slider.setBounds (resonance.slider.getBounds().withBottom (resonance.slider.getBottom() + 16));
+            slope.setBounds (row.withSizeKeepingCentre (66, 24));
+        };
+        filterBlock (hpfCtrl, hpfResCtrl, hpfSlopeBtn);
+        filterBlock (lpfCtrl, lpfResCtrl, lpfSlopeBtn);
 
         layoutKnob (*this, lfFreqCtrl, cLf.removeFromTop (135).reduced (10, 4));
         layoutKnob (*this, lfGainCtrl, cLf.removeFromTop (135).reduced (10, 4));

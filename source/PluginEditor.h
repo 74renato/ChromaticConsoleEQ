@@ -63,6 +63,9 @@ private:
 
     // --- 10 Controlli EQ SSL Cromatico + Bell ---
     RotaryControl hpfCtrl, lpfCtrl;
+    RotaryControl hpfResCtrl, lpfResCtrl;
+    juce::TextButton hpfSlopeBtn, lpfSlopeBtn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hpfSlopeAtt, lpfSlopeAtt;
     RotaryControl lfFreqCtrl, lfGainCtrl;
     RotaryControl lmfFreqCtrl, lmfGainCtrl, lmfQCtrl;
     RotaryControl hmfFreqCtrl, hmfGainCtrl, hmfQCtrl;

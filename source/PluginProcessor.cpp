@@ -114,25 +114,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "eq_bypass", 1 }, "EQ Bypass", false));
 
-    // HPF (0 = Off, 1..37 = C1..C4)
+    // HPF / LPF continui, scala logaritmica 20 Hz .. 20 kHz
+    auto filterParams = [&params] (const juce::String& prefix, const juce::String& name, bool highPass)
     {
-        juce::StringArray hpfChoices;
-        hpfChoices.add ("Off");
-        for (int m = dsp::ChromaticSSLEQ::kHpfMin; m <= dsp::ChromaticSSLEQ::kHpfMax; ++m)
-            hpfChoices.add (getMidiNoteName (m));
-        params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "hpf_step", 1 }, "HPF", hpfChoices, 0, noteText (tuning, dsp::ChromaticSSLEQ::kHpfMin, true)));
-    }
+        juce::NormalisableRange<float> range (20.0f, 20000.0f,
+            [] (float lo, float hi, float x) { return lo * std::pow (hi / lo, x); },
+            [] (float lo, float hi, float v) { return juce::jlimit (0.0f, 1.0f, std::log (v / lo) / std::log (hi / lo)); });
 
-    // LPF (0 = Off, 1..37 = C5..C8)
-    {
-        juce::StringArray lpfChoices;
-        lpfChoices.add ("Off");
-        for (int m = dsp::ChromaticSSLEQ::kLpfMin; m <= dsp::ChromaticSSLEQ::kLpfMax; ++m)
-            lpfChoices.add (getMidiNoteName (m));
+        auto text = juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction ([highPass] (float v, int) -> juce::String
+            {
+                if (highPass ? v <= 20.1f : v >= 19900.0f)
+                    return "Off";
+                return v >= 1000.0f ? juce::String (v / 1000.0f, 2) + " kHz" : juce::String (v, 1) + " Hz";
+            })
+            .withValueFromStringFunction ([highPass] (const juce::String& s)
+            {
+                const auto t = s.trim().replaceCharacter (',', '.');
+                if (t.equalsIgnoreCase ("Off"))
+                    return highPass ? 20.0f : 20000.0f;
+                const float v = t.getFloatValue() * (t.containsIgnoreCase ("k") ? 1000.0f : 1.0f);
+                return juce::jlimit (20.0f, 20000.0f, v);
+            });
+
+        params.push_back (std::make_unique<juce::AudioParameterFloat> (
+            juce::ParameterID { prefix + "_freq", 1 }, name, range, highPass ? 20.0f : 20000.0f, text));
+        params.push_back (floatParam ((prefix + "_res").toRawUTF8(), (name + " Resonance").toRawUTF8(),
+            juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, Unit::percent));
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
-            juce::ParameterID { "lpf_step", 1 }, "LPF", lpfChoices, 0, noteText (tuning, dsp::ChromaticSSLEQ::kLpfMin, true)));
-    }
+            juce::ParameterID { prefix + "_slope", 1 }, name + " Slope",
+            juce::StringArray { "12 dB/oct", "24 dB/oct" }, highPass ? 1 : 0));
+    };
+    filterParams ("hpf", "HPF", true);
+    filterParams ("lpf", "LPF", false);
 
     // LF (C1..G3)
     {
@@ -385,8 +399,12 @@ void PluginProcessor::syncParameters()
     dsp::ChromaticSSLEQ::Params eqP;
     eqP.bypass     = apvts.getRawParameterValue ("eq_bypass")->load() > 0.5f;
     eqP.tuning432  = t432;
-    eqP.hpfStep    = static_cast<int> (apvts.getRawParameterValue ("hpf_step")->load());
-    eqP.lpfStep    = static_cast<int> (apvts.getRawParameterValue ("lpf_step")->load());
+    eqP.hpfHz      = apvts.getRawParameterValue ("hpf_freq")->load();
+    eqP.lpfHz      = apvts.getRawParameterValue ("lpf_freq")->load();
+    eqP.hpfRes     = apvts.getRawParameterValue ("hpf_res")->load();
+    eqP.lpfRes     = apvts.getRawParameterValue ("lpf_res")->load();
+    eqP.hpfSteep   = apvts.getRawParameterValue ("hpf_slope")->load() > 0.5f;
+    eqP.lpfSteep   = apvts.getRawParameterValue ("lpf_slope")->load() > 0.5f;
     eqP.lfNoteIdx  = static_cast<int> (apvts.getRawParameterValue ("lf_note")->load());
     eqP.lfGainDb   = apvts.getRawParameterValue ("lf_gain")->load();
     eqP.lfBell     = apvts.getRawParameterValue ("lf_bell")->load() > 0.5f;
@@ -550,7 +568,8 @@ void PluginProcessor::processChunk (juce::AudioBuffer<float>& buffer)
         const double pIn  = 0.5 * (dl * dl + dr * dr);
         const double pOut = 0.5 * (left[i] * left[i] + right[i] * right[i]);
 
-        if (pIn > 1.0e-6)       // sotto -60 dBFS la compensazione resta ferma
+        // ferma sotto -60 dBFS e con HP/LP attivi, per non annullare lo sweep
+        if (pIn > 1.0e-6 && ! stageEQ.filtersActive())
         {
             inPower  += k * (pIn - inPower);
             outPower += k * (pOut - outPower);
