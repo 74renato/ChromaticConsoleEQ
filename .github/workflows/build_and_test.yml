@@ -1,4 +1,4 @@
-name: Pamplejuce
+name: Chromatic Console EQ
 
 on:
   workflow_dispatch: # lets you run a build from the UI
@@ -89,3 +89,10 @@ jobs:
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: "${{ env.ARTIFACTS_PATH }}/VST3/${{ env.ARTIFACT_NAME }}.zip"
+
+      # Dopo l'upload: se la validazione fallisce, il VST3 resta comunque scaricabile
+      - name: Validazione pluginval
+        run: |
+          curl -sSLo pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+          7z x -y pluginval.zip > /dev/null
+          ./pluginval.exe --strictness-level 5 --validate-in-process --timeout-ms 600000 --validate "${{ env.VST3_PATH }}"

@@ -70,6 +70,11 @@ public:
     VintageLookAndFeel()
     {
         setColour (juce::Label::textColourId, Palette::inkBlack);
+        setColour (juce::Label::textWhenEditingColourId, Palette::inkBlack);
+        setColour (juce::Label::backgroundWhenEditingColourId, juce::Colour (0xfffffbe6));
+        setColour (juce::TextEditor::textColourId, Palette::inkBlack);
+        setColour (juce::TextEditor::highlightColourId, Palette::accentAmber.withAlpha (0.45f));
+        setColour (juce::CaretComponent::caretColourId, Palette::inkBlack);
         setColour (juce::TextButton::textColourOffId, Palette::inkBlack);
         setColour (juce::TextButton::textColourOnId, Palette::indicatorWht);
         setColour (juce::ComboBox::textColourId, Palette::inkBlack);
@@ -230,7 +235,8 @@ public:
         drawRecess (g, r, 2.5f, juce::Colour (0xffd9d8c8));
         g.setColour (Palette::inkBlack);
         g.setFont (label.getFont());
-        g.drawFittedText (label.getText(), r.toNearestInt(), juce::Justification::centred, 1);
+        if (! label.isBeingEdited())
+            g.drawFittedText (label.getText(), r.toNearestInt(), juce::Justification::centred, 1);
     }
 
     void drawComboBox (juce::Graphics& g, int width, int height, bool,

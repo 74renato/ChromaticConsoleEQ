@@ -93,7 +93,7 @@ juce::dsp::Oversampling<float> os2x { 2, 1, juce::dsp::Oversampling<float>::filt
         pdan::AdaaTanh tapeSat;
         float tapeLag = 0;
         pdan::FastEnv glueEnv;
-        pdan::FracDelay<512> wowLine;   // 128 campioni x 4 (oversampling in rendering)
+        pdan::FracDelay<1024> wowLine;  // margine per 8x con wow/flutter al massimo
         float wowPhase = 0, flutterPhase = 0;
         pdan::OnePoleLP driftLP;
         pdan::OnePoleHP ctHP, ctHP2;

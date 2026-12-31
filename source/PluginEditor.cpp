@@ -96,6 +96,7 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setupRotary (a1Drive,  "a1_drive",  "DRIVE",     false);
     setupRotary (a1Asym,   "a1_asym",   "ASYMMETRY", false);
     setupRotary (a1Slew,   "a1_slew",   "SLEW RATE", false);
+    setupRotary (a1SlewBase, "a1_slew_base", "S.BASE", false);
     setupRotary (a1Tol,    "a1_tol",    "TOLERANCE", false);
     setupRotary (a1Timing, "a1_timing", "TIMING",    false);
     setupRotary (a1Trim,   "a1_trim",   "TRIM dB",   false);
@@ -109,13 +110,31 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     addChildComponent (a2ModelBox);
     a2ModelAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         processorRef.apvts, "a2_model", a2ModelBox);
+    a2MainsBox.addItemList ({ "Rete 50 Hz", "Rete 60 Hz" }, 1);
+    addChildComponent (a2MainsBox);
+    a2MainsAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processorRef.apvts, "a2_mains", a2MainsBox);
     setupRotary (a2Bump,  "a2_bump",  "HEAD BUMP", false);
     setupRotary (a2Sag,   "a2_sag",   "VOLT SAG",  false);
     setupRotary (a2Tape,  "a2_tape",  "SATURATION",false);
     setupRotary (a2Warm,  "a2_warm",  "WARMTH",    false);
     setupRotary (a2Move,  "a2_move",  "WOW/FLUT",  false);
-    setupRotary (a2Space, "a2_space", "CROSSTALK", false);
+    setupRotary (a2Space, "a2_space", "SPACE", false);
     setupRotary (a2Trim,  "a2_trim",  "TRIM dB",   false);
+    setupRotary (a2BumpHz, "a2_bump_hz", "BUMP FREQ", false);
+    setupRotary (a2BumpQ, "a2_bump_q", "BUMP Q", false);
+    setupRotary (a2SagDb, "a2_sag_db", "SAG DEPTH", false);
+    setupRotary (a2Bias, "a2_bias", "BIAS", false);
+    setupRotary (a2Hum, "a2_hum", "HUM", false);
+    setupRotary (a2Drive, "a2_drive", "DRIVE", false);
+    setupRotary (a2Glue, "a2_glue", "GLUE", false);
+    setupRotary (a2Xtalk, "a2_xtalk", "XTALK", false);
+    setupRotary (a2Pinch, "a2_pinch", "PINCH", false);
+    setupRotary (a2WowRate, "a2_wow_rate", "WOW RATE", false);
+    setupRotary (a2WowDepth, "a2_wow_depth", "WOW DEPTH", false);
+    setupRotary (a2FlutRate, "a2_flut_rate", "FLUT RATE", false);
+    setupRotary (a2FlutDepth, "a2_flut_depth", "FLUT DEPTH", false);
+    setupRotary (a2Drift, "a2_drift", "DRIFT", false);
 
     // --- STADIO V76 ---
     addChildComponent (v76EnableBtn);
@@ -138,6 +157,8 @@ PluginEditor::PluginEditor (PluginProcessor& p)
     setupRotary (v76HfRes,  "v76_hf_res",  "3kHz / HF",  false);
     setupRotary (v76Nfb,    "v76_nfb",     "FEEDBACK",   false);
     setupRotary (v76Hyst,   "v76_hyst",    "HYSTERESIS", false);
+    setupRotary (v76Bias, "v76_bias", "BIAS", false);
+    setupRotary (v76Out, "v76_out", "V76 OUT", false);
     // --- FINESTRA / OVERLAY SETUP ---
     addChildComponent (setupOverlay);
     setupOverlay.addAndMakeVisible (tuning432Btn);
@@ -216,11 +237,25 @@ void PluginEditor::setupRotary (RotaryControl& ctrl, const juce::String& paramId
     {
         ctrl.slider.onValueChange = [&ctrl]
         {
-            const double v = ctrl.slider.getValue();
-            ctrl.valueLabel.setText (juce::String (v, 1), juce::dontSendNotification);
+            ctrl.valueLabel.setText (ctrl.slider.getTextFromValue (ctrl.slider.getValue()), juce::dontSendNotification);
         };
         ctrl.slider.onValueChange();
     }
+    else
+    {
+        ctrl.slider.onValueChange = [this] { updateChromaticLabels(); };
+    }
+
+    // Doppio click sul valore per scriverlo
+    ctrl.valueLabel.setEditable (false, true, false);
+    ctrl.valueLabel.onTextChange = [this, &ctrl, isChromaticNote]
+    {
+        ctrl.slider.setValue (ctrl.slider.getValueFromText (ctrl.valueLabel.getText()), juce::sendNotificationSync);
+        if (isChromaticNote)
+            updateChromaticLabels();
+        else
+            ctrl.slider.onValueChange();
+    };
 }
 
 void PluginEditor::updateChromaticLabels()
@@ -291,16 +326,19 @@ void PluginEditor::setActiveTab (ActiveTab tab)
     hfBellBtn.setVisible (isEq);
 
     a1EnableBtn.setVisible (isA1);
-    setGroupVisible ({ &a1Drive, &a1Asym, &a1Slew, &a1Tol, &a1Timing, &a1Trim }, isA1);
+    setGroupVisible ({ &a1Drive, &a1Asym, &a1Slew, &a1SlewBase, &a1Tol, &a1Timing, &a1Trim }, isA1);
 
     a2EnableBtn.setVisible (isA2);
     a2ModelBox.setVisible (isA2);
-    setGroupVisible ({ &a2Bump, &a2Sag, &a2Tape, &a2Warm, &a2Move, &a2Space, &a2Trim }, isA2);
+    a2MainsBox.setVisible (isA2);
+    setGroupVisible ({ &a2Bump, &a2BumpHz, &a2BumpQ, &a2Sag, &a2SagDb, &a2Bias, &a2Hum,
+                       &a2Tape, &a2Drive, &a2Glue, &a2Warm, &a2Space, &a2Xtalk, &a2Pinch,
+                       &a2Move, &a2WowRate, &a2WowDepth, &a2FlutRate, &a2FlutDepth, &a2Drift, &a2Trim }, isA2);
 
     v76EnableBtn.setVisible (isV76);
     v76AutoGainBtn.setVisible (isV76);
     v76LowCutBox.setVisible (isV76);
-    setGroupVisible ({ &v76Drive, &v76InGain, &v76Asym, &v76Char, &v76Sag, &v76HfRes, &v76Nfb, &v76Hyst }, isV76);
+    setGroupVisible ({ &v76Drive, &v76InGain, &v76Asym, &v76Char, &v76Bias, &v76Sag, &v76HfRes, &v76Nfb, &v76Hyst, &v76Out }, isV76);
 
     resized();
     repaint();
@@ -469,53 +507,44 @@ void PluginEditor::resized()
         layoutKnob (*this, hfGainCtrl, cHf.removeFromTop (135).reduced (10, 4));
         hfBellBtn.setBounds (cHf.removeFromTop (34).reduced (22, 4));
     }
-    else if (currentTab == ActiveTab::StageA1)
+    else
     {
         auto top = mainArea.removeFromTop (40);
-        a1EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
-        const int w = mainArea.getWidth() / 3;
-        auto r1 = mainArea.removeFromTop (155);
-        layoutKnob (*this, a1Drive,  r1.removeFromLeft (w).reduced (24, 6));
-        layoutKnob (*this, a1Asym,   r1.removeFromLeft (w).reduced (24, 6));
-        layoutKnob (*this, a1Slew,   r1.reduced (24, 6));
-        auto r2 = mainArea.removeFromTop (155);
-        layoutKnob (*this, a1Tol,    r2.removeFromLeft (w).reduced (24, 6));
-        layoutKnob (*this, a1Timing, r2.removeFromLeft (w).reduced (24, 6));
-        layoutKnob (*this, a1Trim,   r2.reduced (24, 6));
-    }
-    else if (currentTab == ActiveTab::StageA2)
-    {
-        auto top = mainArea.removeFromTop (40);
-        a2EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
-        a2ModelBox.setBounds  (top.removeFromLeft (140).reduced (4));
-        const int w = mainArea.getWidth() / 4;
-        auto r1 = mainArea.removeFromTop (155);
-        layoutKnob (*this, a2Bump, r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, a2Sag,  r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, a2Tape, r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, a2Warm, r1.reduced (14, 6));
-        auto r2 = mainArea.removeFromTop (155);
-        layoutKnob (*this, a2Move,  r2.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, a2Space, r2.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, a2Trim,  r2.removeFromLeft (w).reduced (14, 6));
-    }
-    else if (currentTab == ActiveTab::StageV76)
-    {
-        auto top = mainArea.removeFromTop (40);
-        v76EnableBtn.setBounds   (top.removeFromLeft (130).reduced (4));
-        v76AutoGainBtn.setBounds (top.removeFromLeft (130).reduced (4));
-        v76LowCutBox.setBounds   (top.removeFromLeft (140).reduced (4));
-        const int w = mainArea.getWidth() / 4;
-        auto r1 = mainArea.removeFromTop (155);
-        layoutKnob (*this, v76Drive,  r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76InGain, r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76Asym,   r1.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76Char,   r1.reduced (14, 6));
-        auto r2 = mainArea.removeFromTop (155);
-        layoutKnob (*this, v76Sag,   r2.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76HfRes, r2.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76Nfb,   r2.removeFromLeft (w).reduced (14, 6));
-        layoutKnob (*this, v76Hyst,  r2.reduced (14, 6));
+        auto grid = [this, &mainArea] (std::initializer_list<RotaryControl*> list, int columns, int rowHeight, int inset)
+        {
+            const int w = mainArea.getWidth() / columns;
+            juce::Rectangle<int> row;
+            int i = 0;
+            for (auto* c : list)
+            {
+                if (i++ % columns == 0)
+                    row = mainArea.removeFromTop (rowHeight);
+                layoutKnob (*this, *c, row.removeFromLeft (w).reduced (inset, 3));
+            }
+        };
+
+        if (currentTab == ActiveTab::StageA1)
+        {
+            a1EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
+            grid ({ &a1Drive, &a1Asym, &a1Slew, &a1SlewBase, &a1Tol, &a1Timing, &a1Trim }, 4, 155, 24);
+        }
+        else if (currentTab == ActiveTab::StageA2)
+        {
+            a2EnableBtn.setBounds (top.removeFromLeft (130).reduced (4));
+            a2ModelBox.setBounds  (top.removeFromLeft (140).reduced (4));
+            a2MainsBox.setBounds  (top.removeFromLeft (140).reduced (4));
+            grid ({ &a2Bump, &a2BumpHz, &a2BumpQ, &a2Sag, &a2SagDb, &a2Bias, &a2Hum,
+                    &a2Tape, &a2Drive, &a2Glue, &a2Warm, &a2Space, &a2Xtalk, &a2Pinch,
+                    &a2Move, &a2WowRate, &a2WowDepth, &a2FlutRate, &a2FlutDepth, &a2Drift, &a2Trim }, 7, 118, 5);
+        }
+        else
+        {
+            v76EnableBtn.setBounds   (top.removeFromLeft (130).reduced (4));
+            v76AutoGainBtn.setBounds (top.removeFromLeft (130).reduced (4));
+            v76LowCutBox.setBounds   (top.removeFromLeft (140).reduced (4));
+            grid ({ &v76Drive, &v76InGain, &v76Asym, &v76Char, &v76Bias,
+                    &v76Sag, &v76HfRes, &v76Nfb, &v76Hyst, &v76Out }, 5, 155, 14);
+        }
     }
 
     setupOverlay.setBounds (getLocalBounds());

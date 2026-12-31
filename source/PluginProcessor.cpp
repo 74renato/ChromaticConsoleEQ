@@ -28,6 +28,31 @@ juce::String PluginProcessor::getMidiNoteName (int midiNote)
     return juce::String (noteNames[note]) + juce::String (octave);
 }
 
+enum class Unit { dB, percent, hz, plain };
+
+static std::unique_ptr<juce::AudioParameterFloat> floatParam (const char* id, const char* name,
+                                                             juce::NormalisableRange<float> range, float def, Unit unit)
+{
+    auto attr = juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([unit] (float v, int) -> juce::String
+        {
+            switch (unit)
+            {
+                case Unit::dB:      return juce::String (v, 1) + " dB";
+                case Unit::percent: return juce::String (juce::roundToInt (v * 100.0f)) + " %";
+                case Unit::hz:      return juce::String (v, 1) + " Hz";
+                case Unit::plain:   break;
+            }
+            return juce::String (v, 2);
+        })
+        .withValueFromStringFunction ([unit] (const juce::String& text)
+        {
+            const float v = text.trim().replaceCharacter (',', '.').getFloatValue();
+            return unit == Unit::percent ? v / 100.0f : v;
+        });
+    return std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { id, 1 }, name, range, def, attr);
+}
+
 // Testo dei parametri a step, es. "C#4 (277.2 Hz)" (automazione DAW e controller)
 static juce::AudioParameterChoiceAttributes noteText (const std::atomic<float>* const& tuning, int minMidi, bool hasOff)
 {
@@ -43,15 +68,24 @@ static juce::AudioParameterChoiceAttributes noteText (const std::atomic<float>* 
 
     return juce::AudioParameterChoiceAttributes()
         .withStringFromValueFunction ([text] (int index, int) { return text (index); })
-        .withValueFromStringFunction ([minMidi, hasOff] (const juce::String& s)
+        .withValueFromStringFunction ([&tuning, minMidi, hasOff] (const juce::String& s)
         {
-            const auto name = s.upToFirstOccurrenceOf ("(", false, false).trim();
-            if (hasOff && name.equalsIgnoreCase ("Off"))
+            const auto token = s.trim().replaceCharacter (',', '.').upToFirstOccurrenceOf (" ", false, false);
+            const int offset = hasOff ? 1 : 0;
+            if (hasOff && token.equalsIgnoreCase ("Off"))
                 return 0;
-            for (int m = minMidi; m < 128; ++m)
-                if (PluginProcessor::getMidiNoteName (m).equalsIgnoreCase (name))
-                    return m - minMidi + (hasOff ? 1 : 0);
-            return 0;
+            for (int m = 0; m < 128; ++m)
+                if (PluginProcessor::getMidiNoteName (m).equalsIgnoreCase (token))
+                    return juce::jmax (0, m - minMidi + offset);
+
+            double hz = token.getDoubleValue();                 // numero = frequenza in Hz (anche "2k")
+            if (token.containsIgnoreCase ("k"))
+                hz *= 1000.0;
+            if (hz <= 0.0)
+                return 0;
+            const double ref = tuning != nullptr && tuning->load() > 0.5f ? 432.0 : 440.0;
+            const int midi = juce::roundToInt (69.0 + 12.0 * std::log2 (hz / ref));
+            return juce::jmax (0, midi - minMidi + offset);
         });
 }
 
@@ -62,9 +96,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
     // --- SETUP & MASTER ---
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "tuning_432", 1 }, "Tuning 432 Hz", false));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "out_gain", 1 }, "Output Volume",
-        juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f));
+    params.push_back (floatParam ("out_gain", "Output Volume",
+        juce::NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Unit::dB));
 
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "global_bypass", 1 }, "Bypass", false));
@@ -109,9 +142,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID { "lf_note", 1 }, "LF Freq", lfChoices, 12, noteText (tuning, dsp::ChromaticSSLEQ::kLfMin, false))); // C2
     }
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "lf_gain", 1 }, "LF Gain",
-        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f));
+    params.push_back (floatParam ("lf_gain", "LF Gain",
+        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, Unit::dB));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "lf_bell", 1 }, "LF Bell", false));
 
@@ -123,12 +155,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID { "lmf_note", 1 }, "LMF Freq", lmfChoices, 17, noteText (tuning, dsp::ChromaticSSLEQ::kLmfMin, false))); // C4
     }
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "lmf_gain", 1 }, "LMF Gain",
-        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "lmf_q", 1 }, "LMF Q",
-        juce::NormalisableRange<float> (0.4f, 4.0f, 0.01f, 0.6f), 1.0f));
+    params.push_back (floatParam ("lmf_gain", "LMF Gain",
+        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, Unit::dB));
+    params.push_back (floatParam ("lmf_q", "LMF Q",
+        juce::NormalisableRange<float> (0.4f, 4.0f, 0.01f, 0.6f), 1.0f, Unit::plain));
     // HMF (G4..G7)
     {
         juce::StringArray hmfChoices;
@@ -137,12 +167,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID { "hmf_note", 1 }, "HMF Freq", hmfChoices, 17, noteText (tuning, dsp::ChromaticSSLEQ::kHmfMin, false))); // C6
     }
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "hmf_gain", 1 }, "HMF Gain",
-        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "hmf_q", 1 }, "HMF Q",
-        juce::NormalisableRange<float> (0.4f, 4.0f, 0.01f, 0.6f), 1.0f));
+    params.push_back (floatParam ("hmf_gain", "HMF Gain",
+        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, Unit::dB));
+    params.push_back (floatParam ("hmf_q", "HMF Q",
+        juce::NormalisableRange<float> (0.4f, 4.0f, 0.01f, 0.6f), 1.0f, Unit::plain));
 
     // HF (C5..C8)
     {
@@ -152,71 +180,92 @@ juce::AudioProcessorValueTreeState::ParameterLayout PluginProcessor::createParam
         params.push_back (std::make_unique<juce::AudioParameterChoice> (
             juce::ParameterID { "hf_note", 1 }, "HF Freq", hfChoices, 24, noteText (tuning, dsp::ChromaticSSLEQ::kHfMin, false))); // C7
     }
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "hf_gain", 1 }, "HF Gain",
-        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f));
+    params.push_back (floatParam ("hf_gain", "HF Gain",
+        juce::NormalisableRange<float> (-15.0f, 15.0f, 0.1f), 0.0f, Unit::dB));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "hf_bell", 1 }, "HF Bell", false));
 
     // --- STADIO A1 (PRE) ---
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "a1_enable", 1 }, "A1 Enable", true));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_drive", 1 }, "A1 Drive", 0.0f, 1.0f, 0.25f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_asym", 1 }, "A1 Asymmetry", 0.0f, 1.0f, 0.35f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_slew", 1 }, "A1 Slew", 0.0f, 1.0f, 0.30f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_tol", 1 }, "A1 Tolerance", 0.0f, 1.0f, 0.30f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_timing", 1 }, "A1 Timing", 0.0f, 1.0f, 0.20f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a1_trim", 1 }, "A1 Trim dB", -12.0f, 12.0f, 0.0f));
+    params.push_back (floatParam ("a1_drive", "A1 Drive",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.25f, Unit::percent));
+    params.push_back (floatParam ("a1_asym", "A1 Asymmetry",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.35f, Unit::percent));
+    params.push_back (floatParam ("a1_slew", "A1 Slew",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.30f, Unit::percent));
+    params.push_back (floatParam ("a1_tol", "A1 Tolerance",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.30f, Unit::percent));
+    params.push_back (floatParam ("a1_timing", "A1 Timing",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.20f, Unit::percent));
+    params.push_back (floatParam ("a1_trim", "A1 Trim dB",
+        juce::NormalisableRange<float> (-12.0f, 12.0f), 0.0f, Unit::dB));
+
+    params.push_back (floatParam ("a1_slew_base", "A1 Slew Base", juce::NormalisableRange<float> (0.02f, 1.0f), 0.25f, Unit::plain));
 
     // --- STADIO A2 (MASTER / TAPE / CONSOLE) ---
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "a2_enable", 1 }, "A2 Enable", true));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "a2_model", 1 }, "A2 Model", juce::StringArray { "Tape", "Vinyl", "Console" }, 2));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_bump", 1 }, "A2 Head Bump", 0.0f, 1.0f, 0.25f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_sag", 1 }, "A2 Sag", 0.0f, 1.0f, 0.25f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_tape", 1 }, "A2 Saturation", 0.0f, 1.0f, 0.30f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_warm", 1 }, "A2 Warmth", 0.0f, 1.0f, 0.20f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_move", 1 }, "A2 Wow/Flutter", 0.0f, 1.0f, 0.0f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_space", 1 }, "A2 Crosstalk", 0.0f, 1.0f, 0.25f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "a2_trim", 1 }, "A2 Out Trim dB", -12.0f, 12.0f, 0.0f));
+    params.push_back (floatParam ("a2_bump", "A2 Head Bump",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.25f, Unit::percent));
+    params.push_back (floatParam ("a2_sag", "A2 Sag",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.25f, Unit::percent));
+    params.push_back (floatParam ("a2_tape", "A2 Saturation",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.30f, Unit::percent));
+    params.push_back (floatParam ("a2_warm", "A2 Warmth",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.20f, Unit::percent));
+    params.push_back (floatParam ("a2_move", "A2 Wow/Flutter",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.0f, Unit::percent));
+    params.push_back (floatParam ("a2_space", "A2 Space",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.25f, Unit::percent));
+    params.push_back (floatParam ("a2_trim", "A2 Out Trim dB",
+        juce::NormalisableRange<float> (-12.0f, 12.0f), 0.0f, Unit::dB));
+
+    params.push_back (floatParam ("a2_bump_hz", "A2 Bump Freq", juce::NormalisableRange<float> (50.0f, 120.0f), 80.0f, Unit::hz));
+    params.push_back (floatParam ("a2_bump_q", "A2 Bump Q", juce::NormalisableRange<float> (0.3f, 3.0f), 0.9f, Unit::plain));
+    params.push_back (floatParam ("a2_sag_db", "A2 Sag Depth", juce::NormalisableRange<float> (0.0f, 6.0f), 1.5f, Unit::dB));
+    params.push_back (floatParam ("a2_bias", "A2 Bias", juce::NormalisableRange<float> (0.0f, 0.5f), 0.15f, Unit::plain));
+    params.push_back (floatParam ("a2_hum", "A2 Hum", juce::NormalisableRange<float> (0.0f, 1.0f), 0.3f, Unit::percent));
+    params.push_back (floatParam ("a2_drive", "A2 Drive", juce::NormalisableRange<float> (-12.0f, 12.0f), 0.0f, Unit::dB));
+    params.push_back (floatParam ("a2_glue", "A2 Glue", juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, Unit::percent));
+    params.push_back (floatParam ("a2_wow_rate", "A2 Wow Rate", juce::NormalisableRange<float> (0.1f, 4.0f), 0.6f, Unit::hz));
+    params.push_back (floatParam ("a2_wow_depth", "A2 Wow Depth", juce::NormalisableRange<float> (0.0f, 1.0f), 0.5f, Unit::percent));
+    params.push_back (floatParam ("a2_flut_rate", "A2 Flutter Rate", juce::NormalisableRange<float> (3.0f, 20.0f), 9.0f, Unit::hz));
+    params.push_back (floatParam ("a2_flut_depth", "A2 Flutter Depth", juce::NormalisableRange<float> (0.0f, 1.0f), 0.4f, Unit::percent));
+    params.push_back (floatParam ("a2_drift", "A2 Drift", juce::NormalisableRange<float> (0.0f, 1.0f), 0.3f, Unit::percent));
+    params.push_back (floatParam ("a2_xtalk", "A2 Xtalk Level", juce::NormalisableRange<float> (0.0f, 1.0f), 0.4f, Unit::percent));
+    params.push_back (floatParam ("a2_pinch", "A2 Pinch", juce::NormalisableRange<float> (0.0f, 1.0f), 0.4f, Unit::percent));
+    params.push_back (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { "a2_mains", 1 }, "A2 Mains", juce::StringArray { "50 Hz", "60 Hz" }, 0));
 
     // --- STADIO V76 (TUBE) ---
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "v76_enable", 1 }, "V76 Enable", true));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_drive", 1 }, "V76 Drive", 0.0f, 1.0f, 0.30f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_in_gain", 1 }, "V76 Input dB", -12.0f, 24.0f, 0.0f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_asym", 1 }, "V76 Asymmetry", 0.0f, 1.0f, 0.50f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_char", 1 }, "V76 Character", 0.0f, 1.0f, 0.50f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_sag", 1 }, "V76 Sag", 0.0f, 1.0f, 0.40f));
+    params.push_back (floatParam ("v76_drive", "V76 Drive",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.30f, Unit::percent));
+    params.push_back (floatParam ("v76_in_gain", "V76 Input dB",
+        juce::NormalisableRange<float> (-12.0f, 24.0f), 0.0f, Unit::dB));
+    params.push_back (floatParam ("v76_asym", "V76 Asymmetry",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.50f, Unit::percent));
+    params.push_back (floatParam ("v76_char", "V76 Character",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.50f, Unit::percent));
+    params.push_back (floatParam ("v76_sag", "V76 Sag",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.40f, Unit::percent));
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
         juce::ParameterID { "v76_lowcut", 1 }, "V76 Low Cut", juce::StringArray { "Off", "80 Hz", "300 Hz" }, 0));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_hf_res", 1 }, "V76 HF Res", 0.0f, 1.0f, 0.40f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_nfb", 1 }, "V76 Feedback", 0.0f, 1.0f, 0.50f));
-    params.push_back (std::make_unique<juce::AudioParameterFloat> (
-        juce::ParameterID { "v76_hyst", 1 }, "V76 Hysteresis", 0.0f, 1.0f, 0.50f));
+    params.push_back (floatParam ("v76_hf_res", "V76 HF Res",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.40f, Unit::percent));
+    params.push_back (floatParam ("v76_nfb", "V76 Feedback",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.50f, Unit::percent));
+    params.push_back (floatParam ("v76_hyst", "V76 Hysteresis",
+        juce::NormalisableRange<float> (0.0f, 1.0f), 0.50f, Unit::percent));
     params.push_back (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "v76_autogain", 1 }, "V76 AutoGain", true));
+
+    params.push_back (floatParam ("v76_bias", "V76 Bias", juce::NormalisableRange<float> (-1.0f, 1.0f), 0.0f, Unit::percent));
+    params.push_back (floatParam ("v76_out", "V76 Output", juce::NormalisableRange<float> (-24.0f, 24.0f), 0.0f, Unit::dB));
 
     return { params.begin(), params.end() };
 }
@@ -362,7 +411,7 @@ void PluginProcessor::syncParameters()
     a1P.timing      = apvts.getRawParameterValue ("a1_timing")->load();
     a1P.driveTrimDb = apvts.getRawParameterValue ("a1_trim")->load();
     // Lo slew e' definito per campione a 2x: riscalato per suonare uguale a ogni fattore
-    a1P.slewBase    = 0.25f * 2.0f / static_cast<float> (juce::jmax (2, factor));
+    a1P.slewBase    = apvts.getRawParameterValue ("a1_slew_base")->load() * 2.0f / static_cast<float> (juce::jmax (2, factor));
     stageA1.setParams (a1P);
 
     // 3. Stadio A2
@@ -376,6 +425,21 @@ void PluginProcessor::syncParameters()
     a2P.move      = apvts.getRawParameterValue ("a2_move")->load();
     a2P.space     = apvts.getRawParameterValue ("a2_space")->load();
     a2P.outTrimDb = apvts.getRawParameterValue ("a2_trim")->load();
+    a2P.bumpHz       = apvts.getRawParameterValue ("a2_bump_hz")->load();
+    a2P.bumpQ        = apvts.getRawParameterValue ("a2_bump_q")->load();
+    a2P.sagDb        = apvts.getRawParameterValue ("a2_sag_db")->load();
+    a2P.bias         = apvts.getRawParameterValue ("a2_bias")->load();
+    a2P.hum          = apvts.getRawParameterValue ("a2_hum")->load();
+    a2P.driveTrimDb  = apvts.getRawParameterValue ("a2_drive")->load();
+    a2P.glue         = apvts.getRawParameterValue ("a2_glue")->load();
+    a2P.wowRate      = apvts.getRawParameterValue ("a2_wow_rate")->load();
+    a2P.wowDepth     = apvts.getRawParameterValue ("a2_wow_depth")->load();
+    a2P.flutterRate  = apvts.getRawParameterValue ("a2_flut_rate")->load();
+    a2P.flutterDepth = apvts.getRawParameterValue ("a2_flut_depth")->load();
+    a2P.drift        = apvts.getRawParameterValue ("a2_drift")->load();
+    a2P.crosstalk    = apvts.getRawParameterValue ("a2_xtalk")->load();
+    a2P.pinch        = apvts.getRawParameterValue ("a2_pinch")->load();
+    a2P.humHz        = apvts.getRawParameterValue ("a2_mains")->load() > 0.5f ? 60.0f : 50.0f;
     stageA2.setParams (a2P);
 
     // 4. Stadio V76
@@ -391,6 +455,8 @@ void PluginProcessor::syncParameters()
     stageV76.setHFResonance (apvts.getRawParameterValue ("v76_hf_res")->load());
     stageV76.setFeedbackAmount (apvts.getRawParameterValue ("v76_nfb")->load());
     stageV76.setHysteresis (apvts.getRawParameterValue ("v76_hyst")->load());
+    stageV76.setBiasTrim (apvts.getRawParameterValue ("v76_bias")->load());
+    stageV76.setOutputGainDb (apvts.getRawParameterValue ("v76_out")->load());
     stageV76.setAutoGain (apvts.getRawParameterValue ("v76_autogain")->load() > 0.5f);
 
     // 5. Volume finale

@@ -767,6 +767,7 @@ namespace tube {
         void setOutputGainDb(float v) noexcept { L.setOutputGainDb(v); R.setOutputGainDb(v); }
         void setAsymmetry(float v) noexcept { L.setAsymmetry(v); R.setAsymmetry(v); }
         void setCharacter(float v) noexcept { L.setCharacter(v); R.setCharacter(v); }
+        void setBiasTrim(float v) noexcept { L.setBiasTrim(v); R.setBiasTrim(v); }
         void setSagAmount(float v) noexcept { L.setSagAmount(v); R.setSagAmount(v); }
         void setLowCut(int m) noexcept { L.setLowCut(m); R.setLowCut(m); }
         void setHFResonance(float v) noexcept { L.setHFResonance(v); R.setHFResonance(v); }
